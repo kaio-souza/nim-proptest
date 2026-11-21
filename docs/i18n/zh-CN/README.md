@@ -11,10 +11,18 @@
 ## 安装
 
 ```sh
-nimble install https://github.com/kaio-souza/nim-proptest
+nimble install proptest
+```
+
+在你的包中将其作为依赖，在 `.nimble` 文件中加入：
+
+```nim
+requires "proptest >= 1.0.0"
 ```
 
 或者从克隆的仓库：`nimble install`（若要在其上开发，用 `nimble develop`）。需要 Nim >= 2.2.4；除标准库外没有任何依赖。
+
+API 参考：<https://kaio-souza.github.io/nim-proptest/>。
 
 ## 快速上手
 

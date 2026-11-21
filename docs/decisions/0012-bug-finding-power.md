@@ -54,7 +54,7 @@ At the start of each sequence, one choice per command decides whether that comma
 
 - `deadline` setting (per case, off by default, `PROPTEST_DEADLINE` to set it globally): a case slower than the deadline fails with signature kind `DeadlineExceeded` at the property's location, and is shrunk like any failure. While exploring, the limit is 1.25 × the deadline, so a case that is only just over does not become a flaky report. Re-runs confirm with the plain deadline.
 - `timeBudget` (per run) and `shrinkTimeBudget`: stop gracefully, report how many cases ran or the best counterexample so far.
-- A case that **never returns** cannot be stopped without a watchdog thread (RL10, after 1.0). The run seed is already in `.proptest/last-run` for replay. The SPEC value test for RL8 (a loop that never ends on `42`) needs RL10, so for v0.3 it becomes "a case that takes 2 s when the input contains 42".
+- A case that **never returns** cannot be stopped without a watchdog thread (RL10, since implemented: ADR-0017). The run seed is already in `.proptest/last-run` for replay. The SPEC value test for RL8 (a loop that never ends on `42`) needs RL10, so for v0.3 it becomes "a case that takes 2 s when the input contains 42".
 
 ### 6. Health checks (RL11) and verbosity (O2)
 
@@ -80,7 +80,7 @@ Deviations from the decision above:
 - **Edge cases share one probability** (`edgeBias`, 0.25): integer edges as before, special floats at half of it, empty and single-element collections.
 - A new shrink pass (`lowerAndBump`) was needed: with the new distribution, a counterexample ended at `-1` because `0` was a different bug and nothing turned `(sign 1, magnitude 0)` into `(sign 0, magnitude 1)`.
 - `firstFailureAt` replaced "falsified after N passing cases", which counted cases run after the first failure (exploration continues to look for other bugs) and was misread more than once.
-- The backoff cap stays out of reach: no tested combination of swarm, hints and edge bias reaches five reopenings in a row. Targeted exploration (hill-climbing on a value such as `model.level`) is the known technique; it is left for after v0.4.
+- The backoff cap stays out of reach: no tested combination of swarm, hints and edge bias reaches five reopenings in a row. Targeted exploration (hill-climbing on a value such as `model.level`) is the known technique; it is not implemented.
 
 Cost: about 6 µs more per property and 15–25% more per collection-heavy case than v0.2 (minimum of 400 runs each), from health checks, hints and stateful statistics. Every performance target that v0.2 met is still met.
 

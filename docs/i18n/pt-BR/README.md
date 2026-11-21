@@ -11,10 +11,18 @@ Uma **biblioteca de testes baseados em propriedades para a linguagem [Nim](https
 ## Instalação
 
 ```sh
-nimble install https://github.com/kaio-souza/nim-proptest
+nimble install proptest
+```
+
+Para usá-lo como dependência do seu pacote, adicione ao arquivo `.nimble`:
+
+```nim
+requires "proptest >= 1.0.0"
 ```
 
 Ou a partir de um clone: `nimble install` (ou `nimble develop` para trabalhar nele). Requer Nim >= 2.2.4; sem dependências fora da biblioteca padrão.
+
+Referência da API: <https://kaio-souza.github.io/nim-proptest/>.
 
 ## Início rápido
 

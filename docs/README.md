@@ -12,4 +12,5 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modules, life of a property, tests and benchmarks, glossary, determinism contract |
 | [decisions/](decisions/README.md) | Why the main technical choices were made (ADRs) |
 | [TRACEABILITY.md](TRACEABILITY.md) | Status of every requirement and the test or benchmark that proves it |
+| [API reference](https://kaio-souza.github.io/nim-proptest/) | Every exported symbol, generated from the source by `nim doc` |
 | [CHANGELOG](../CHANGELOG.md) | What changed in each version, including generation changes |

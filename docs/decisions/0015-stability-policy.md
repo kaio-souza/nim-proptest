@@ -6,7 +6,7 @@
 
 ## Context
 
-A seed is only useful if it replays. Users copy `PROPTEST_SEED` from CI failures, pin seeds in regression tests and keep a failure database of choice sequences. All of that breaks silently if the values a seed produces change in a release the user did not expect to matter. At the same time, most improvements to a property-testing library (edge cases, distributions, faster generators, better shrinking) change those values. The roadmap already batches such changes ("Generation changes, together"), but nothing said where the boundary is, what counts as a change, or how it is checked.
+A seed is only useful if it replays. Users copy `PROPTEST_SEED` from CI failures, pin seeds in regression tests and keep a failure database of choice sequences. All of that breaks silently if the values a seed produces change in a release the user did not expect to matter. At the same time, most improvements to a property-testing library (edge cases, distributions, faster generators, better shrinking) change those values. Such changes were already released together ("Generation changes, together" in the CHANGELOG), but nothing said where the boundary is, what counts as a change, or how it is checked.
 
 The golden test before this ADR covered nine basic types drawn straight from a `ChoiceSource`: not the seed derivation, the size schedule, edge bias, mined constants, derived types, combinators, state machines or shrinking, which is where most changes happen.
 
@@ -22,7 +22,7 @@ The golden test before this ADR covered nine basic types drawn straight from a `
 ## Consequences
 
 - Patch releases are safe to take without reading the CHANGELOG; minor releases need a look at "Generation changes".
-- Improvements that change values wait for the next minor release, which the batching in the roadmap already assumed.
+- Improvements that change values wait for the next minor release, released together.
 - A bug fix that changes values also waits, unless the bug makes the library unusable; then the patch release lists it under "Generation changes", as an explicit exception.
 - The snapshot is sensitive by design: an unintended change anywhere in the pipeline fails CI with the sections and values that changed, on the platform where it happened.
 - The snapshot cannot cover user code; the policy states which user edits change values (moving a property, literals in the test file, settings).
