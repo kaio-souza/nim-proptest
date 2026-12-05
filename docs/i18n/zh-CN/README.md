@@ -6,7 +6,49 @@
 
 一个**面向 [Nim](https://nim-lang.org) 编程语言的基于属性的测试库**，以 Nimble 包的形式发布。写下一条规则，让库生成输入，然后得到能打破这条规则的**最小**输入。
 
-> 支持针对内置类型和**你自己的对象（无需编写生成器代码）**的属性，以及有状态（基于模型）的测试，具备自动收缩（shrinking）、下次运行优先重放上次失败、覆盖率统计，以及主动寻找边界值的探索。1.0 版本：API 以及同一种子生成的值遵循[稳定性策略](STABILITY.md)。参见[功能列表](#features)。
+> 支持针对内置类型和**你自己的对象（无需编写生成器代码）**的属性，以及有状态（基于模型）的测试，具备自动收缩（shrinking）、下次运行优先重放上次失败、覆盖率统计，以及主动寻找边界值的探索。1.1 版本：API 以及同一种子生成的值遵循[稳定性策略](STABILITY.md)。参见[功能列表](#features)。
+
+## 为什么要做基于属性的测试？
+
+基于示例的测试只检查你想到的情况，而 bug 藏在你没想到的情况里：空列表、除法剩下的那一分钱、每月 31 号、带重音的名字、第三次重试。使用 proptest，你写下一条**对任何输入都必须成立的规则**，库会在每次运行时尝试数百个输入，并偏向 bug 常藏身的边界情况（0、空值、极限值、特殊字符）。当某个输入打破规则时，库会把它缩减为仍能打破规则的**最简单**输入，告诉你如何重放，并在下次运行时优先尝试它。
+
+几行代码里的一个真实 bug：在几个人之间分摊账单。
+
+```nim
+import proptest, std/[unittest, math]
+
+proc splitBill(totalCents, people: int): seq[int] =
+  ## Each person pays an equal share.
+  let share = totalCents div people
+  for _ in 1 .. people: result.add share
+
+suite "billing":
+  test "splitting a bill never loses money":
+    forAll(total in ints(0, 1_000_000), people in ints(1, 20)):
+      check splitBill(total, people).sum == total
+```
+
+像 `check splitBill(100, 4) == @[25, 25, 25, 25]` 这样的测试会通过。而这条属性立刻失败，报告指出的是最小的情况，而不是某个随机的大数：一分钱分给两个人，就消失了。
+
+```
+Counterexample (2 choices, 8 shrink executions):
+  total = 1
+  people = 2
+Error: [PropertyFailed] check failed: splitBill(total, people).sum == total
+      splitBill(total, people).sum was 0
+```
+
+### 在日常代码中的用处
+
+- **保存和读取数据**（JSON、数据库行、文件、API 负载）：对你自己类型的任意值，`decode(encode(x)) == x`，无需编写生成器代码。能发现丢失的字段、转义、时区和浮点精度问题。
+- **金额与业务规则**：总额对得上，折扣永远不会让价格变成负数，各部分的税等于整体的税，库存永远不会低于零。
+- **解析器与校验器**：校验器接受的一切，解析器都能处理；真实感的输入来自 `emails()`、`urls()`、`fromRegex(...)`。
+- **日期与排期**：先加后减一个时长回到同一时刻；跨月末、闰年和时区的周期性日期（`dateTimes`、`durations`）。
+- **重构与优化**：对任何输入，新函数与旧函数返回相同结果。旧代码就成了测试。
+- **集合与分页**：排序、去重、过滤和分页永远不会丢失或重复元素。
+- **有状态组件**（购物车、缓存、连接池、熔断器）：随机的操作序列与一个简单模型对照检查，失败会以能触发它的最短序列返回（[有状态测试指南](STATEFUL.md)）。
+
+属性测试是对示例测试的补充，而不是替代。第一条属性通常适合写成"往返"或"永远不丢东西"。更多内容见[模式手册](PATTERNS.md)。
 
 ## 安装
 
@@ -109,6 +151,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 | `verbosity` | `vNormal` | `vQuiet`、`vNormal`、`vVerbose`（每个用例、每项统计）、`vDebug`（收缩步骤） |
 | `suppress` | `{}` | 要跳过的健康检查：`hcLargeData`、`hcFewDistinct`、`hcSlowGeneration` |
 | `hangTimeout` | 0（关闭） | 看门狗：运行超过该时长（毫秒）的用例会被报告并保存，程序以退出码 1 结束 |
+| `explain` | true | 收缩之后，标出其取值与失败无关的输入 |
 | `report` | `PROPTEST_REPORT` | 追加每个结果的 JSON Lines 文件；为空则不写 |
 | `seed` | 随机 | 固定本次运行的种子 |
 | `name` | `file:line` | 属性名；由它派生属性自己的种子 |
@@ -128,7 +171,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 <a id="json-report-for-ci"></a>
 ### 用于 CI 的 JSON 报告
 
-`PROPTEST_REPORT=proptest-report.jsonl nimble test` 会为每个属性向该文件追加一行 JSON（文件及其目录会自动创建；多个测试程序可以共用一个文件）。每行包含 `format`（1）、`name`、`status`（`passed`、`failed`、`flaky`、`gaveUp`、`generatorError`、`insufficientCoverage`，或来自[看门狗](TROUBLESHOOTING.md#the-test-hangs)的 `hung`，该行字段较少）、`passed`、`seed`（字符串：放不进 JSON 数字）、`program`、`replay`（重放此次运行的命令）、`casesPassed`、`discarded`、`firstFailureAt`、`durationMs`、`message`、`labeledCases`、`labels`（`name`、`kind`、`cases`、`events`，`cover` 还有 `required`）、`targets`（`label`、`best`：每个名称的最佳 `target` 分数）、`warnings`，以及 `failures`：`kind` 和 `location`（失败签名）、`message`、`source`（`explored`、`database`、`example`）、`flaky`、`choices`、`shrinkExecutions`、`shrinkStopped`、`inputs`（`name`、`value`）、状态机的 `machine` 和 `steps`、`stackTrace`。可能会新增字段；若某个字段改变含义或被移除，`format` 会递增。
+`PROPTEST_REPORT=proptest-report.jsonl nimble test` 会为每个属性向该文件追加一行 JSON（文件及其目录会自动创建；多个测试程序可以共用一个文件）。每行包含 `format`（1）、`name`、`status`（`passed`、`failed`、`flaky`、`gaveUp`、`generatorError`、`insufficientCoverage`，或来自[看门狗](TROUBLESHOOTING.md#the-test-hangs)的 `hung`，该行字段较少）、`passed`、`seed`（字符串：放不进 JSON 数字）、`program`、`replay`（重放此次运行的命令）、`casesPassed`、`discarded`、`firstFailureAt`、`durationMs`、`message`、`labeledCases`、`labels`（`name`、`kind`、`cases`、`events`，`cover` 还有 `required`）、`targets`（`label`、`best`：每个名称的最佳 `target` 分数）、`warnings`，以及 `failures`：`kind` 和 `location`（失败签名）、`message`、`source`（`explored`、`database`、`example`）、`flaky`、`choices`、`shrinkExecutions`、`shrinkStopped`、`inputs`（`name`、`value`、`free`：为它尝试的其他值也同样失败）、状态机的 `machine` 和 `steps`、`stackTrace`。可能会新增字段；若某个字段改变含义或被移除，`format` 会递增。
 
 ```sh
 jq -r 'select(.passed | not) | "\(.name): \(.status), \(.replay)"' proptest-report.jsonl
@@ -179,6 +222,11 @@ forAll(s in Shape, n in Node): ...
 | `constant(v)` | 总是 `v` | |
 | `g.map(f)`、`g.filter(pred)`、`g.flatMap(f)` | 变换后的值 | 通过原始生成器 |
 | `gen(T)` | 按类型推断出的生成器，作为一个值 | |
+| `fromRegex(pattern)` | 整体匹配 `pattern` 的字符串 | 第一个分支、更少的重复、最简单的字符 |
+| `funcs(A, results)`、`funcs(A1, A2, results)` | 纯函数；每个新参数从 `results`（或某个类型）抽取其结果 | 每次调用的最简单结果 |
+| `dateTimes(lo, hi)`、`durations(lo, hi)`；`x in Time`、`DateTime`、`Duration`（`std/times` 的类型） | 公元 1 到 9999 年的 UTC 时间、时长 | Unix 纪元、整秒；零 |
+| `domainNames()`、`emails()`、`urls()`、`ipv4s()`、`ipv6s()` | 合法的网络字符串 | `a.aa`、`a@a.aa`、`http://a.aa`、`0.0.0.0`、`::` |
+| `jsonNodes(maxDepth)`、`x in JsonNode`（需 `import proptest/jsonvalues`） | 嵌套的 JSON 值 | `null` |
 
 你永远不需要编写收缩器：每个生成器，包括 `map`、`filter` 和 `flatMap` 链，都会自动收缩，收缩后的值仍然满足过滤条件。
 
@@ -199,6 +247,30 @@ let sortedPairs = newGen(proc(src: ChoiceSource): (int, int) =
   let a = src.drawInt(-100, 100)
   let b = src.drawInt(a, 100)
   (a, b))
+```
+
+### 在属性体中抽取
+
+当一个值依赖于属性体算出的东西时，就在那里抽取它。声明 `data in Draws`，然后调用 `data.draw(生成器或类型, 名字)`；每次抽取都属于该用例，因此会和输入一起收缩、重放，并列在报告中：
+
+```nim
+forAll(xs in seqs(ints(), minLen = 1), data in Draws):
+  let i = data.draw(ints(0, xs.len - 1), "i")   # 这个 xs 的一个合法下标
+  var ys = xs
+  ys.delete(i)
+  check ys.len == xs.len - 1
+```
+
+### 函数作为输入
+
+`funcs(A, results)` 生成可传给被测代码的函数（回调、`map`、比较器）。每个函数都是纯的：相同参数给出相同结果。每个新参数在第一次传入时抽取其结果。报告会打印属性实际进行的调用：
+
+```nim
+forAll(f in funcs(int, ints(0, 10)), xs in seq[int]):
+  check xs.map(f).len == xs.len
+```
+```
+    f = {0: 7, 1: 0}
 ```
 
 ## 发现更多 bug，并看清测试了什么
@@ -259,6 +331,17 @@ if not r.passed:
 
 `r.status` 是上表中的某个值；`r.runSeed` 可重放此次运行；`r.casesRun`、`r.discarded`、`r.labels` 和 `r.warnings` 保存报告中打印的统计信息和健康检查。每个失败还包含 `choices`（其最小选择序列）、`shrinkExecutions`、`shrinkStopped`（收缩达到了 `shrinkTimeBudget`）、`flaky` 和 `stackTrace`。
 
+**反例中真正重要的部分**：收缩之后，每个输入会在其他输入保持不变的情况下重新抽取几次（小值和大值）。若尝试的每个值都以同样方式失败，报告会注明，剩下的就是原因：
+
+```
+  Counterexample (7 choices, 28 shrink executions):
+    s = "aa"
+    n = 1
+    verbose = false  # other values tried fail too
+```
+
+`explain = false` 会跳过这一步（每个失败的每个输入大约多花 8 次执行）。
+
 最多 `maxFailures` 个**不同的** bug（异常类型或位置不同）会被分别报告，各自独立收缩；收缩永远不会把一个 bug 变成另一个。
 
 **复现**：每份报告都会打印 `PROPTEST_SEED=<n>`；用它运行同一个二进制文件，就能得到相同的用例和相同的反例。种子还会在第一个用例之前写入 `.proptest/last-run`，所以即使崩溃也能保留。
@@ -288,6 +371,8 @@ forAll(x in int, s in string, example(0, ""), example(-1, "a")): ...
 - 配置参考和故障排查指南，并在 CI 中与代码核对
 - 稳定性策略：同一种子在补丁版本之间可重放，由 golden snapshot 校验（[STABILITY.md](STABILITY.md)）
 - `sized`、`resize`、`uniqueSeqs`、`sortedSeqs`、定向探索（`target`）
+- 在属性体中抽取的值（`Draws`）、生成的函数（`funcs`），以及在报告中标出无关的输入（explain）
+- 由正则表达式生成字符串（`fromRegex`）；日期时间、网络字符串和 JSON 值
 - 看门狗（可选，`PROPTEST_HANG_TIMEOUT`）：永不返回的用例会被报告（输入、选择、重放方式）并保存，而不是让运行挂住（需要 `--threads:on`，这是 Nim 的默认值）
 
 ## 已知限制
@@ -351,7 +436,7 @@ test "queue matches its model":
 - 158 个测试，在 `orc`/`arc` × 线程开/关 × debug/release 下全部通过；ASan、UBSan 和内存泄漏检查均无问题。
 - PRNG 和哈希与其作者的 C 参考实现以及 FNV-1a 官方测试向量一致（golden 测试）。
 - 值测试：[SPEC](../../SPEC.md) 中的每个参考 bug 都收缩到其精确的最小反例；两个相互独立的 bug 都会被报告，收缩也不会从一个 bug 滑到另一个（在 20 个种子上验证）。
-- CI 中的确定性门禁：收缩每个参考 bug 需要 9 到 236 次执行（基线见 `benchmarks/baseline/shrink.json`）；埋入的 bug 必须在不少于基线的种子数上被找到（`benchmarks/baseline/find.json`）；抽取选择和执行有状态步骤从不分配内存，并有测试对静态标签做同样的检查。
+- CI 中的确定性门禁：收缩每个参考 bug 需要 9 到 236 次执行（基线见 `benchmarks/baseline/shrink.json` 和 `shrink_features.json`）；埋入的 bug 必须在不少于基线的种子数上被找到（`benchmarks/baseline/find.json`）；抽取选择和执行有状态步骤从不分配内存，并有测试对静态标签做同样的检查。
 - 第一个外部使用者：[`nim-circuit-breaker`](https://github.com/kaio-souza/nim-circuit-break) 的模型测试对其熔断器运行 1000 个随机序列。
 - 每条需求在 [`TRACEABILITY.md`](../../TRACEABILITY.md) 中都有一行，由 `nimble trace` 校验。设计决策：[`decisions/`](../../decisions/README.md)。
 

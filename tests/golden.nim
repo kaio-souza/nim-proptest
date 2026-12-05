@@ -39,7 +39,8 @@ proc `$`(c: Celsius): string = $int(c) & "C"
 var text: string
 
 proc settings(name: string): Settings =
-  initSettings(name = name, seed = runSeed, mineConstants = false)
+  # `explain` runs extra executions after shrinking: it has its own section.
+  initSettings(name = name, seed = runSeed, mineConstants = false, explain = false)
 
 proc section(title: string; r: PropertyResult; values: seq[string]) =
   text.add "## " & title & "\n"
@@ -187,6 +188,23 @@ proc snapshot*(): string =
     for st in r.labels: stats.add $st.kind & " " & st.name & ": " & $st.cases &
       " sequences, " & $st.events & " events"
     section("state machine: planted queue bug", r, stats)
+
+  # --- Explain (S6), in-body draws (C8), functions (C9) ---------------------
+  block:
+    var shown: seq[string]
+    var s = settings("explain")
+    s.explain = true
+    let r = forAllResult(s, a in int8, b in seq[bool], f in funcs(int8, ints(0, 9)),
+                         data in Draws):
+      let c = data.draw(ints(0, 1000), "c")
+      shown.add $a & " " & $b & " " & $f(a) & " " & $c
+      check c < 500
+    var free: seq[string]
+    for f in r.failures:
+      for i, (name, value) in f.inputs:
+        if f.free[i]: free.add name
+    section("explain, draws, funcs", r, shown)
+    text.add "  free: " & free.join(", ") & "\n"
 
   # --- Failure database format (R3, ADR-0014) ------------------------------
   block:

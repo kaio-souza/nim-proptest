@@ -60,6 +60,19 @@ type
     genNs*: int64           # generation time measured in timed cases
     genStart: MonoTime
     caseTargets*: seq[tuple[label: string, score: float]] # `target` calls of this case
+    inputSpans*: seq[InputSpan] # choices of each recorded input (recordInputs)
+    inputOrdinal: int       # inputs begun in this case (`beginInput`)
+    offset: int             # replay reads `prefix[count - offset]` (explain)
+    explainTarget: int      # explain: this input is drawn afresh; -1 = none
+    explainStop: int        # explain: where the target input ended in `prefix`
+    explainSimplest: bool   # explain: the target input reads zeros (its simplest value)
+    drawCount*: int         # `Draws.draw` calls in this case (their names)
+    funcs: seq[tuple[env: pointer, render: proc(): string {.closure.}]] # generated functions (recordInputs)
+    lateInputs: seq[tuple[index: int, render: proc(): string {.closure.}]] # inputs rendered after the case
+    lateSpans*: seq[Span]   # results drawn lazily by generated functions (C9)
+
+  InputSpan* = tuple[ordinal, start, stop: int]
+    ## Choices `start ..< stop` of the `ordinal`-th input begun in a case.
 
   LabelKind* = enum
     lkClassify  ## `classify(cond, "name")`
@@ -119,7 +132,7 @@ proc newChoiceSource*(seed: uint64; maxChoices = defaultMaxChoices;
                       edgeBias = defaultEdgeBias): ChoiceSource =
   result = ChoiceSource(rng: initXoshiro256(seed), maxChoices: maxChoices,
                         edgeCut: uint64(clamp(edgeBias, 0.0, 1.0) * 65536.0),
-                        maxDepth: defaultMaxDepth)
+                        maxDepth: defaultMaxDepth, explainTarget: -1)
   # Small buffers that grow on demand up to `maxChoices`: most cases use a
   # few dozen choices, and allocating (and zeroing) `maxChoices` up front
   # cost more than a whole run of a simple property.
@@ -140,10 +153,19 @@ proc resetCase(src: ChoiceSource; size: int) {.inline.} =
   src.recordInputs = false
   src.inputs.setLen(0)
   src.spans.setLen(0)
+  src.lateSpans.setLen(0)
   src.steps.setLen(0)
   src.caseTargets.setLen(0)
   src.depth = 0
   src.forced = 0
+  src.inputSpans.setLen(0)
+  src.inputOrdinal = 0
+  src.offset = 0
+  src.explainTarget = -1
+  src.explainSimplest = false
+  src.drawCount = 0
+  src.funcs.setLen(0)
+  src.lateInputs.setLen(0)
 
 proc startRandom*(src: ChoiceSource; size: int) =
   ## Prepares a new exploration case of the given size.
@@ -185,6 +207,52 @@ proc startReplay*(src: ChoiceSource; candidate: openArray[uint64]; size: int) =
   for i in 0 ..< candidate.len:
     src.prefix[i] = candidate[i]
 
+proc explainInput*(src: ChoiceSource; ordinal, stop: int; simplest = false) =
+  ## After `startReplay`: the `ordinal`-th input, which ended at choice
+  ## `stop` of the candidate, is drawn afresh (random proposals, or only
+  ## zeros, its simplest value, when `simplest`); the choices after it are
+  ## replayed from the candidate, whatever length the new value took
+  ## (explain phase, S6).
+  src.explainTarget = ordinal
+  src.explainStop = stop
+  src.explainSimplest = simplest
+
+proc beginInput*(src: ChoiceSource): tuple[ordinal, start: int] {.inline.} =
+  ## An input (a `forAll` variable or a `draw` in the body) starts.
+  result = (src.inputOrdinal, src.count)
+  if src.explainTarget == src.inputOrdinal and src.mode == smReplay:
+    if src.explainSimplest:
+      src.offset = src.count - src.prefix.len   # reads past the end: zeros
+    else:
+      src.mode = smRandom
+  inc src.inputOrdinal
+
+proc endInput*(src: ChoiceSource; mark: tuple[ordinal, start: int]): int {.inline.} =
+  ## The input started at `mark` ends; returns the choice count.
+  if src.explainTarget == mark.ordinal and
+      (src.mode == smRandom or src.explainSimplest):
+    src.mode = smReplay
+    src.offset = src.count - src.explainStop
+  src.count
+
+proc registerFunc*(src: ChoiceSource; env: pointer; render: proc(): string {.closure.}) =
+  ## A generated function (`funcs`) and how to print the calls it answered.
+  src.funcs.add (env, render)
+
+proc renderOf*(src: ChoiceSource; env: pointer): proc(): string {.closure.} =
+  ## The renderer of the generated function whose closure environment is `env`.
+  for f in src.funcs:
+    if f.env == env: return f.render
+
+proc addLateInput*(src: ChoiceSource; render: proc(): string {.closure.}) =
+  ## The input just recorded is printed by `render` once the case has run.
+  src.lateInputs.add (src.inputs.len - 1, render)
+
+proc finishInputs*(src: ChoiceSource) =
+  ## Renders the inputs that depend on the whole case (generated functions).
+  for (i, render) in src.lateInputs:
+    if i < src.inputs.len: src.inputs[i].value = render()
+
 proc choices*(src: ChoiceSource): seq[uint64] =
   ## Copy of the choices consumed by the current case so far.
   src.buf[0 ..< src.count]
@@ -205,6 +273,12 @@ proc addSpan*(src: ChoiceSource; start, stop: int) {.inline.} =
   ## Records choices `start ..< stop` as one deletable unit. Reuses the
   ## buffer's capacity across cases.
   if stop > start: src.spans.add (start, stop)
+
+proc addLateSpan*(src: ChoiceSource; start, stop: int) {.inline.} =
+  ## Records choices `start ..< stop` as drawn lazily, by an earlier value
+  ## (a generated function's result for a new argument). The shrinker
+  ## deletes them together with earlier choices.
+  if stop > start: src.lateSpans.add (start, stop)
 
 proc size*(src: ChoiceSource): int {.inline.} =
   ## Current size: grows over a run, bounds typical collection lengths.
@@ -319,7 +393,8 @@ template drawImpl(src: ChoiceSource; bound: uint64; proposal: untyped): uint64 =
     if src.mode == smRandom:
       v = if i < src.forced: min(src.prefix[i], bound) else: proposal
     else:
-      v = if i < src.prefix.len: min(src.prefix[i], bound) else: 0'u64
+      let j = i - src.offset
+      v = if j < src.prefix.len: min(src.prefix[j], bound) else: 0'u64
     src.buf[i] = v
     src.count = i + 1
     v

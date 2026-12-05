@@ -38,8 +38,11 @@ proc formatFailure(f: Failure; n, total: int): string =
       $f.shrinkExecutions & " shrink executions):\n"
     if f.inputs.len == 0:
       result.add "    (no inputs)\n"
-    for (name, value) in f.inputs:
-      result.add "    " & name & " = " & value & "\n"
+    for i, (name, value) in f.inputs:
+      result.add "    " & name & " = " & value
+      if i < f.free.len and f.free[i]:
+        result.add "  # other values tried fail too"
+      result.add "\n"
   if f.shrinkStopped:
     result.add "  Shrinking stopped at its time budget: the smallest counterexample found so far.\n"
   result.add "  Error: [" & f.signature.kind & "] " & indent(f.message, 4).strip & "\n"

@@ -4,7 +4,49 @@
 
 A **property-based testing library for the [Nim](https://nim-lang.org) programming language**, distributed as a Nimble package. State a rule, let the library generate the inputs, and get the **smallest** input that breaks it.
 
-> Properties over built-in types and **your own objects with no generator code**, and stateful (model-based) tests, work today, with automatic shrinking, failures that are replayed first on the next run, coverage statistics and boundary-seeking exploration. Version 1.0: the API and the values generated for a seed follow the [stability policy](docs/STABILITY.md). See the [features](#features).
+> Properties over built-in types and **your own objects with no generator code**, and stateful (model-based) tests, work today, with automatic shrinking, failures that are replayed first on the next run, coverage statistics and boundary-seeking exploration. Version 1.1: the API and the values generated for a seed follow the [stability policy](docs/STABILITY.md). See the [features](#features).
+
+## Why property-based testing?
+
+An example-based test checks the cases you thought of. Bugs live in the cases you did not think of: the empty list, the cent left over by a division, the 31st of the month, the name with an accent, the third retry. With proptest you state a **rule that must hold for every input**, and the library tries hundreds of inputs per run, leaning toward the edge cases where bugs hide (0, empty, limits, special characters). When an input breaks the rule, it reduces it to the **simplest** one that still breaks it, prints how to replay it, and tries it first on the next run.
+
+A real bug in a few lines: splitting a bill between people.
+
+```nim
+import proptest, std/[unittest, math]
+
+proc splitBill(totalCents, people: int): seq[int] =
+  ## Each person pays an equal share.
+  let share = totalCents div people
+  for _ in 1 .. people: result.add share
+
+suite "billing":
+  test "splitting a bill never loses money":
+    forAll(total in ints(0, 1_000_000), people in ints(1, 20)):
+      check splitBill(total, people).sum == total
+```
+
+A test like `check splitBill(100, 4) == @[25, 25, 25, 25]` passes. The property fails right away, and the report points to the smallest case, not some random large number: one cent split between two people disappears.
+
+```
+Counterexample (2 choices, 8 shrink executions):
+  total = 1
+  people = 2
+Error: [PropertyFailed] check failed: splitBill(total, people).sum == total
+      splitBill(total, people).sum was 0
+```
+
+### Where it pays off in everyday code
+
+- **Saving and loading data** (JSON, database rows, files, API payloads): `decode(encode(x)) == x` for any value of your own types, with no generator code. Catches lost fields, escaping, time zones and float precision.
+- **Money and business rules**: totals add up, a discount never makes a price negative, taxes of the parts equal the tax of the whole, stock never goes below zero.
+- **Parsers and validators**: whatever your validator accepts, your parser handles; realistic inputs come from `emails()`, `urls()`, `fromRegex(...)`.
+- **Dates and schedules**: adding then subtracting a duration gives the same moment; recurring dates across month ends, leap years and time zones (`dateTimes`, `durations`).
+- **Refactors and optimizations**: the new function returns the same as the old one for every input. The old code becomes the test.
+- **Collections and pagination**: sorting, dedup, filtering and paging never lose or duplicate an item.
+- **Stateful components** (a cart, a cache, a connection pool, a circuit breaker): random sequences of operations are checked against a simple model, and a failure comes back as the shortest sequence that breaks it ([stateful guide](docs/STATEFUL.md)).
+
+Properties complement example tests; they do not replace them. A good first property is usually a round trip or "never loses anything". More in the [patterns cookbook](docs/PATTERNS.md).
 
 ## Installation
 
@@ -107,6 +149,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 | `verbosity` | `vNormal` | `vQuiet`, `vNormal`, `vVerbose` (every case, every statistic), `vDebug` (shrink steps) |
 | `suppress` | `{}` | Health checks to skip: `hcLargeData`, `hcFewDistinct`, `hcSlowGeneration` |
 | `hangTimeout` | 0 (off) | Watchdog: a case running longer (ms) is reported and saved, and the program exits with code 1 |
+| `explain` | true | After shrinking, mark the inputs whose value does not matter to the failure |
 | `report` | `PROPTEST_REPORT` | JSON Lines file each result is appended to; empty: none |
 | `seed` | random | Fixes the run seed |
 | `name` | `file:line` | Property name; derives its own seed |
@@ -125,7 +168,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 
 ### JSON report for CI
 
-`PROPTEST_REPORT=proptest-report.jsonl nimble test` appends one line of JSON per property to that file (it is created with its directory; several test programs can share it). Each line has `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, or `hung` from the [watchdog](docs/TROUBLESHOOTING.md#the-test-hangs), whose line has fewer fields), `passed`, `seed` (a string: it does not fit a JSON number), `program`, `replay` (the command that replays the run), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` for `cover`), `targets` (`label`, `best`: the best `target` score per name), `warnings`, and `failures`: `kind` and `location` (the failure signature), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`), `machine` and `steps` for state machines, `stackTrace`. Fields may be added; a field that changes meaning or goes away raises `format`.
+`PROPTEST_REPORT=proptest-report.jsonl nimble test` appends one line of JSON per property to that file (it is created with its directory; several test programs can share it). Each line has `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, or `hung` from the [watchdog](docs/TROUBLESHOOTING.md#the-test-hangs), whose line has fewer fields), `passed`, `seed` (a string: it does not fit a JSON number), `program`, `replay` (the command that replays the run), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` for `cover`), `targets` (`label`, `best`: the best `target` score per name), `warnings`, and `failures`: `kind` and `location` (the failure signature), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`, `free`: other values tried for it fail too), `machine` and `steps` for state machines, `stackTrace`. Fields may be added; a field that changes meaning or goes away raises `format`.
 
 ```sh
 jq -r 'select(.passed | not) | "\(.name): \(.status), \(.replay)"' proptest-report.jsonl
@@ -176,6 +219,11 @@ Objects, case objects, `distinct` and `ref` objects are derived field by field; 
 | `constant(v)` | always `v` | |
 | `g.map(f)`, `g.filter(pred)`, `g.flatMap(f)` | transformed values | through the original generator |
 | `gen(T)` | the type-inferred generator as a value | |
+| `fromRegex(pattern)` | strings that match `pattern` as a whole | the first alternative, fewer repetitions, the simplest characters |
+| `funcs(A, results)`, `funcs(A1, A2, results)` | pure functions; each new argument draws its result from `results` (or a type) | the simplest result for each call |
+| `dateTimes(lo, hi)`, `durations(lo, hi)`; `x in Time`, `DateTime`, `Duration` (types of `std/times`) | UTC times of the years 1 to 9999, durations | the epoch, whole seconds; zero |
+| `domainNames()`, `emails()`, `urls()`, `ipv4s()`, `ipv6s()` | valid network strings | `a.aa`, `a@a.aa`, `http://a.aa`, `0.0.0.0`, `::` |
+| `jsonNodes(maxDepth)`, `x in JsonNode` (with `import proptest/jsonvalues`) | JSON values, nested | `null` |
 
 You never write a shrinker: every generator, including `map`, `filter` and `flatMap` chains, shrinks automatically, and shrunk values still satisfy the filter.
 
@@ -196,6 +244,30 @@ let sortedPairs = newGen(proc(src: ChoiceSource): (int, int) =
   let a = src.drawInt(-100, 100)
   let b = src.drawInt(a, 100)
   (a, b))
+```
+
+### Drawing in the body
+
+When a value depends on what the body computed, draw it there. Declare `data in Draws` and call `data.draw(generator or type, name)`; each draw is part of the case, so it shrinks and replays with the inputs and the report lists it:
+
+```nim
+forAll(xs in seqs(ints(), minLen = 1), data in Draws):
+  let i = data.draw(ints(0, xs.len - 1), "i")   # a valid index of this xs
+  var ys = xs
+  ys.delete(i)
+  check ys.len == xs.len - 1
+```
+
+### Functions as inputs
+
+`funcs(A, results)` generates functions to pass to the code under test (callbacks, `map`, comparators). Each one is pure: the same argument gives the same result. Each new argument draws its result when first passed. The report prints the calls the property made:
+
+```nim
+forAll(f in funcs(int, ints(0, 10)), xs in seq[int]):
+  check xs.map(f).len == xs.len
+```
+```
+    f = {0: 7, 1: 0}
 ```
 
 ## Finding more bugs, and seeing what was tested
@@ -256,6 +328,17 @@ if not r.passed:
 
 `r.status` is one of the values above; `r.runSeed` replays the run; `r.casesRun`, `r.discarded`, `r.labels` and `r.warnings` hold the statistics and health checks the report prints. Each failure also has `choices` (its minimal choice sequence), `shrinkExecutions`, `shrinkStopped` (shrinking hit `shrinkTimeBudget`), `flaky` and `stackTrace`.
 
+**What matters in the counterexample**: after shrinking, each input is drawn again a few times (small and large values) while the others stay fixed. When every value tried still fails the same way, the report says so, and what is left is the cause:
+
+```
+  Counterexample (7 choices, 28 shrink executions):
+    s = "aa"
+    n = 1
+    verbose = false  # other values tried fail too
+```
+
+`explain = false` skips this (it costs about 8 executions per input of each failure).
+
 Up to `maxFailures` **distinct** bugs (different exception type or location) are reported separately, each shrunk on its own; shrinking never turns one bug into another.
 
 **Reproducing**: every report prints `PROPTEST_SEED=<n>`; run the same binary with it to get the same cases and the same counterexample. The seed is also written to `.proptest/last-run` before the first case, so it survives a crash.
@@ -284,6 +367,8 @@ forAll(x in int, s in string, example(0, ""), example(-1, "a")): ...
 - Configuration reference and troubleshooting guide, checked against the code in CI
 - Stability policy: a seed replays across patch releases, checked by a golden snapshot ([STABILITY.md](docs/STABILITY.md))
 - `sized`, `resize`, `uniqueSeqs`, `sortedSeqs`, targeted exploration (`target`)
+- Values drawn in the body (`Draws`), generated functions (`funcs`), and inputs that do not matter marked in the report (explain)
+- Strings from regular expressions (`fromRegex`); times, network strings and JSON values
 - Watchdog (opt-in, `PROPTEST_HANG_TIMEOUT`): a case that never returns is reported (inputs, choices, replay) and saved, instead of hanging the run (needs `--threads:on`, Nim's default)
 
 ## Known limitations
@@ -347,7 +432,7 @@ Time is a command (`command advance(ms in ints(0, 2000))` moving a fake clock), 
 - 158 tests, passing on `orc`/`arc` × threads on/off × debug/release; ASan, UBSan and leak checks clean.
 - The PRNG and hash match the authors' reference C implementations and the official FNV-1a vectors (golden tests).
 - Value tests: each reference bug of the [SPEC](docs/SPEC.md) shrinks to its exact minimal counterexample; two independent bugs are both reported, and shrinking never slips from one bug to another (checked on 20 seeds).
-- Deterministic gates in CI: shrinking each reference bug takes 9 to 236 executions (baseline in `benchmarks/baseline/shrink.json`); planted bugs must keep being found on as many seeds as the baseline (`benchmarks/baseline/find.json`); drawing choices and running stateful steps never allocate, and a test checks the same for static labels.
+- Deterministic gates in CI: shrinking each reference bug takes 9 to 236 executions (baselines in `benchmarks/baseline/shrink.json` and `shrink_features.json`); planted bugs must keep being found on as many seeds as the baseline (`benchmarks/baseline/find.json`); drawing choices and running stateful steps never allocate, and a test checks the same for static labels.
 - First external user: the [`nim-circuit-breaker`](https://github.com/kaio-souza/nim-circuit-break) model test runs 1000 random sequences against its breaker.
 - Every requirement has a row in [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md), checked by `nimble trace`. Design decisions: [`docs/decisions/`](docs/decisions/README.md).
 

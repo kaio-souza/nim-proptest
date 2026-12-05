@@ -144,10 +144,13 @@ Súbelo cuando un bug necesita entradas largas (un búfer que se llena con 256 e
 | `maxShrinks` | 2000 | `PROPTEST_MAX_SHRINKS` | >= 0 |
 | `shrinkTimeBudget` | 0 (ninguno) | | >= 0 ms |
 | `maxFailures` | 3 | | >= 1 |
+| `explain` | true | | |
 
 **`maxShrinks`**: ejecuciones de la propiedad dedicadas a reducir cada fallo. Los bugs de referencia de la biblioteca se reducen a su mínimo exacto en 9 a 236 ejecuciones, así que 2000 es generoso; el presupuesto importa cuando una ejecución es lenta. 0 informa del primer caso fallido tal como se encontró, sin reducir.
 
 **`shrinkTimeBudget`**: un tope de tiempo por fallo, para propiedades lentas. Cuando se alcanza, el informe dice "Shrinking stopped at its time budget" y muestra el contraejemplo más pequeño hasta entonces: válido, quizá no mínimo.
+
+**`explain`**: tras la reducción, cada entrada de un contraejemplo se prueba 8 veces más, primero con su valor más simple (una cadena vacía, 0), luego con valores aleatorios de tamaños de pequeño a grande, mientras todas las demás entradas quedan como están. Una entrada para la que todo valor probado falla igual recibe `# other values tried fail too` en el informe (`free` en el informe JSON): la causa está en las otras entradas. Es evidencia, no prueba: 8 valores son una muestra. Cuesta hasta 8 ejecuciones por entrada de cada fallo; desactívalo cuando una ejecución es lenta. No cambia el contraejemplo, la semilla ni nada generado antes.
 
 **`maxFailures`**: fallos distintos (tipo de excepción o ubicación diferentes) que se conservan y se reducen. La exploración continúa tras el primer fallo para encontrar otros, y se detiene cuando se conocen tantos. 1 se detiene en el primer bug, lo que es más rápido pero oculta un segundo bug hasta que se corrige el primero.
 

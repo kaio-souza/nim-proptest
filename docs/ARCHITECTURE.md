@@ -132,6 +132,7 @@ benchmarks/
   harness.nim          # warm-up, 30 samples, median/p95/p99, allocations
   b_gen.nim            # cost per choice / value / case vs. a hand-written loop; allocation gate
   b_shrink.nim         # executions per reference bug; gate against baseline/shrink.json
+  b_shrink_features.nim # same for draws, functions, regex (own program: mined constants are program-wide); explain time
   b_find.nim           # detection rate of planted bugs on 100 seeds; gate against baseline/find.json
   b_compile.nim        # compile time of properties over derived types (PF9)
 scripts/

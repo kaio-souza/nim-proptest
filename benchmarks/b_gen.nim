@@ -7,7 +7,7 @@
 ## `--check` (with -d:nimAllocStats): fails if drawing choices or running a
 ## stateful step (outside user code) allocates.
 
-import std/os
+import std/[os, times]
 import harness
 import ../src/proptest, ../src/proptest/prng
 
@@ -65,6 +65,33 @@ proc main() =
     src.startRandom(50)
     keep = src.arbitrary(string).len
 
+  header("in-body draws, functions, regex and domains (G10, G11, C8, C9)")
+  let draws100 = ints(0, 1000)
+  bench("C8 100 x data.draw(ints) in one case", ops):
+    src.startRandom(50)
+    let d = src.arbitrary(Draws)
+    for _ in 0 ..< perCase: keep = d.draw(draws100)
+  let fg = funcs(int, ints(0, 1000))
+  bench("C9 1 x funcs(int, ints), 100 calls on 10 args", ops):
+    src.startRandom(50)
+    let f = src.drawFrom(fg)
+    for i in 0 ..< perCase: keep = f(i mod 10)
+  let rx = fromRegex(r"[a-z]{2,8}-[0-9]{1,4}(\.[A-F]+)?")
+  bench("G10 100 x fromRegex (class, counts, group)", ops div 10):
+    src.startRandom(50)
+    for _ in 0 ..< perCase: keep = src.drawFrom(rx).len
+  let em = emails()
+  bench("G11 100 x emails()", ops div 10):
+    src.startRandom(50)
+    for _ in 0 ..< perCase: keep = src.drawFrom(em).len
+  let v6 = ipv6s()
+  bench("G11 100 x ipv6s()", ops div 10):
+    src.startRandom(50)
+    for _ in 0 ..< perCase: keep = src.drawFrom(v6).len
+  bench("G11 100 x arbitrary(DateTime)", ops div 10):
+    src.startRandom(50)
+    for _ in 0 ..< perCase: keep = src.arbitrary(DateTime).monthday
+
   header("stateful (one op = one sequence of 50 steps)")
   let runner = stateMachineRunner(Counter)
   bench("M2 one sequence, 50 steps (2 commands)", ops div 10):
@@ -81,6 +108,10 @@ proc main() =
   bench("PF1 forAllResult, xs in seq[int], empty body", 200):
     let r = forAllResult(initSettings(seed = 1, name = "bench"), xs in seq[int]):
       keep = xs.len
+    keep = r.casesRun
+  bench("C8 forAllResult, data in Draws, 3 draws", 200):
+    let r = forAllResult(initSettings(seed = 1, name = "bench"), data in Draws):
+      keep = data.draw(int) + data.draw(ints(0, 9)) + data.draw(int, "c")
     keep = r.casesRun
 
   writeJson("gen.json")

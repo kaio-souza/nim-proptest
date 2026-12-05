@@ -21,9 +21,10 @@
 ## `runProperty` gives the result object without raising (I3).
 
 import std/[macros, os, strutils]
-import proptest/[choices, gen, assertions, engine, report, stateful, labels, mining, prng]
+import proptest/[choices, gen, assertions, engine, report, stateful, labels, mining, prng,
+                 draws, regexgen, domains]
 
-export choices, gen, assertions, engine, report, stateful, labels
+export choices, gen, assertions, engine, report, stateful, labels, draws, regexgen, domains
 
 when compileOption("panics"):
   {.warning: "proptest: compiled with --panics:on. Defects end the process at the " &
@@ -65,6 +66,10 @@ proc raisePropertyError*(r: PropertyResult) {.noinline, noreturn.} =
   e.propertyResult = r
   raise e
 
+proc isVarDecl(a: NimNode): bool =
+  ## `name in source`.
+  a.kind == nnkInfix and a[0].eqIdent("in") and a[1].kind == nnkIdent
+
 proc buildProperty(args: NimNode; resVar: NimNode): NimNode =
   ## Statements that build the settings and the property proc, run it and
   ## store the `PropertyResult` in `resVar`. Shared by `forAll` and
@@ -88,13 +93,18 @@ proc buildProperty(args: NimNode; resVar: NimNode): NimNode =
 
   for i in 0 ..< args.len - 1:
     let a = args[i]
-    if a.kind == nnkInfix and a[0].eqIdent("in") and a[1].kind == nnkIdent:
+    if a.isVarDecl:
+      let name = ident($a[1])
       let g = genSym(nskLet, "source")
-      vars.add (a[1], g)
+      vars.add (name, g)
       genLets.add newLetStmt(g, newCall(ident"hoist", a[2]))
-      draws.add declare(a[1], newCall(ident"drawFrom", src, g))
-      records.add newCall(newDotExpr(newDotExpr(src, ident"inputs"), ident"add"),
-        nnkTupleConstr.newTree(newLit($a[1]), newCall(bindSym"show", a[1])))
+      # Each input's choices are marked: the explain phase varies them (S6).
+      let mark = genSym(nskLet, "mark")
+      let stop = genSym(nskLet, "stop")
+      draws.add newLetStmt(mark, newCall(bindSym"beginInput", src))
+      draws.add declare(name, newCall(ident"drawFrom", src, g))
+      draws.add newLetStmt(stop, newCall(bindSym"endInput", src, mark))
+      records.add newCall(bindSym"recordInput", src, newLit($name), name, mark, stop)
     elif a.kind in {nnkExprColonExpr, nnkExprEqExpr}:
       error("declare variables as `name in Type` or `name in generator`", a)
     elif a.kind in {nnkCall, nnkCommand} and a.len >= 1 and a[0].eqIdent("example"):
@@ -125,7 +135,7 @@ proc buildProperty(args: NimNode; resVar: NimNode): NimNode =
   var code = body.repr
   for (name, g) in vars: code.add $name
   for i in 0 ..< args.len - 1:
-    if args[i].kind == nnkInfix and args[i][0].eqIdent("in"): code.add args[i].repr
+    if args[i].isVarDecl: code.add args[i].repr
   let codeKey = newLit(extractFilename(info.filename) & "#" & toHex(fnv1a64(code)))
   let dbKey = genSym(nskLet, "dbKey")
   # Explicit examples (R4): one value per variable, run before random cases.
@@ -143,8 +153,8 @@ proc buildProperty(args: NimNode; resVar: NimNode): NimNode =
       binds.add nnkLetSection.newTree(newIdentDefs(
         nnkPragmaExpr.newTree(name, nnkPragma.newTree(ident"used")),
         newCall(ident"typeof", newCall(ident"drawFrom", exSrc, g)), ex[i + 1]))
-      recs.add newCall(newDotExpr(newDotExpr(exSrc, ident"inputs"), ident"add"),
-        nnkTupleConstr.newTree(newLit($name), newCall(bindSym"show", name)))
+      recs.add newCall(bindSym"recordInput", exSrc, newLit($name), name,
+        nnkTupleConstr.newTree(newLit(i), newLit(0)), newLit(0))
     var exSlot = 0
     let exBody = rewriteChecks(rewriteLabels(body.copyNimTree, exSrc, exSlot), bindSym"propCheck")
     exampleProcs.add quote do:

@@ -17,9 +17,14 @@ type
     ## signature, and stores in `used` the choices actually consumed and in
     ## `spans` the elements and steps recorded while consuming them.
 
+  LateSpans* = proc(): seq[Span] {.closure.}
+    ## The late spans (`addLateSpan`) of the last candidate the probe ran.
+
   Shrinker* = object
     best*: seq[uint64]
     bestSpans*: seq[Span]   ## Spans of `best` (empty when unknown).
+    bestLate*: seq[Span]    ## Late spans of `best` (empty when unknown).
+    lateOf*: LateSpans      ## Optional: how to get the late spans of a run.
     executions*: int
     budget: int
     tried: HashSet[Hash]
@@ -59,6 +64,7 @@ proc attempt(sh: var Shrinker; candidate: seq[uint64]): bool =
   if sh.probe(candidate, used, spans) and shortlexLess(used, sh.best):
     sh.best = used
     sh.bestSpans = spans
+    if sh.lateOf != nil: sh.bestLate = sh.lateOf()
     result = true
 
 proc deleteSpans(sh: var Shrinker): bool =
@@ -161,6 +167,57 @@ proc lowerAndBump(sh: var Shrinker): bool =
       if sh.attempt(cand): result = true
     inc i
 
+proc minimizeDuplicates(sh: var Shrinker): bool =
+  ## Lowers every copy of a repeated choice value together, by binary search:
+  ## `[n, n]` → `[0, 0]` when the failure needs the values equal (a function
+  ## called twice on one argument). Fallback pass.
+  var done: HashSet[uint64]
+  var i = 0
+  while i < sh.best.len and not sh.exhausted:
+    let v = sh.best[i]
+    if v > 0 and v notin done:
+      done.incl v
+      var at: seq[int]
+      for j in i ..< sh.best.len:
+        if sh.best[j] == v: at.add j
+      if at.len >= 2:
+        var lo = 0'u64
+        var hi = v
+        while lo < hi and not sh.exhausted:
+          let mid = lo + (hi - lo) div 2
+          var cand = sh.best
+          for j in at:
+            if j < cand.len: cand[j] = mid
+          if sh.attempt(cand):
+            result = true
+            hi = mid
+            # `best` changed: the copies may have moved; stop at this value.
+            var still = true
+            for j in at:
+              if j >= sh.best.len or sh.best[j] != mid: still = false
+            if not still: break
+          else:
+            lo = mid + 1
+    inc i
+
+proc deleteWithLate(sh: var Shrinker): bool =
+  ## Deletes a chunk of 1 or 2 choices together with a later late span: an
+  ## argument removed from the case takes the result drawn for it along,
+  ## instead of shifting that result onto the next new argument. Fallback.
+  var l = sh.bestLate.len - 1
+  while l >= 0 and not sh.exhausted:
+    let (a, b) = sh.bestLate[l]
+    if b <= sh.best.len:
+      block found:
+        for k in [2, 1]:
+          var i = a - k
+          while i >= 0 and not sh.exhausted:
+            if sh.attempt(sh.best[0 ..< i] & sh.best[i + k ..< a] & sh.best[b .. ^1]):
+              result = true
+              break found
+            dec i
+    l = min(l - 1, sh.bestLate.len - 1)
+
 proc shrink*(sh: var Shrinker) =
   ## Runs the cheap passes until none makes progress, then the merge pass;
   ## repeats while anything improves and the budget lasts.
@@ -173,3 +230,5 @@ proc shrink*(sh: var Shrinker) =
     if sh.minimizeValues(): progress = true
     if not progress and sh.mergeChunks(): progress = true
     if not progress and sh.lowerAndBump(): progress = true
+    if not progress and sh.deleteWithLate(): progress = true
+    if not progress and sh.minimizeDuplicates(): progress = true

@@ -419,13 +419,13 @@ status=psFailed cases=83 discarded=0 values=236 hash=D96339B2A11E3755
   [235] 1000
   counterexample: x=1000  (PropertyFailed, 1 choices)
 ## shrink: seq
-status=psFailed cases=67 discarded=0 values=181 hash=7A84B4D5D6EE2B32
+status=psFailed cases=67 discarded=0 values=182 hash=81594BF7F4902AEC
   [0] @[]
   [36] @[]
   [72] @[-10, -1946752257, 23344626016, 0, -9223372036854775808, 89114268509, -244002, 9223372036854775807,...
   [108] @[1, -3]
   [144] @[0, -1, 0]
-  [180] @[0, -1, 0]
+  [181] @[0, -1, 0]
   counterexample: xs=@[0, -1, 0]  (PropertyFailed, 7 choices)
 ## shrink: two bugs
 status=psFailed cases=21 discarded=0 values=232 hash=C002C49C815258A0
@@ -453,6 +453,16 @@ status=psFailed cases=78 discarded=0 values=4 hash=98E57C05BB012224
   [2] lkDisabled push: 41 sequences, 94 events
   [3] lkDisabled pop: 100 sequences, 372 events
   counterexample: push(0); push(0); push(0); pop();  (PropertyFailed, 10 choices)
+## explain, draws, funcs
+status=psFailed cases=72 discarded=0 values=145 hash=8D36DBDABA0FC1C5
+  [0] 0 @[] 1 1000
+  [28] 14 @[true, false, false, true, false, true, true, true, true, false, true, false, false, false, fals...
+  [57] 49 @[false, false, false, true, false, false, false, false, false, true, false, false, false, true, ...
+  [86] 126 @[false, false, false, false, true, false, false, true, false, true, false, false, false, true, ...
+  [115] 0 @[] 0 496
+  [144] 0 @[] 0 0
+  counterexample: a=0 b=@[] f={0: 0} c=500  (PropertyFailed, 4 choices)
+  free: a, b
 ## failure database file
   bdf086209f0717b7.txt
   | proptest-db 1

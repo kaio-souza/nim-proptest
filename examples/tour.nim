@@ -1,7 +1,7 @@
 ## Tour of the API: every snippet of the README "Writing properties" section.
 ## All properties here pass; CI compiles and runs this file.
 
-import proptest, std/[unittest, algorithm, strutils]
+import proptest, std/[unittest, algorithm, strutils, sequtils, times]
 
 # --- Your own type: overload `arbitrary` --------------------------------------
 
@@ -55,6 +55,23 @@ suite "tour":
   test "settings":
     forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8):
       check int(x) in -128 .. 127
+
+  test "drawing in the body":
+    forAll(xs in seqs(ints(), minLen = 1), data in Draws):
+      let i = data.draw(ints(0, xs.len - 1), "i")   # a valid index of this xs
+      var ys = xs
+      ys.delete(i)
+      check ys.len == xs.len - 1
+
+  test "functions as inputs":
+    forAll(f in funcs(int, ints(0, 10)), xs in seq[int]):
+      check xs.map(f).len == xs.len
+
+  test "regular expressions and domain generators":
+    forAll(code in fromRegex(r"[A-Z]{3}-\d{4}"), mail in emails(), moment in DateTime):
+      check code.len == 8 and code[3] == '-'
+      check '@' in mail
+      check moment.year in 1 .. 9999
 
   test "results outside a test":
     check parsesBack(1_000_000)

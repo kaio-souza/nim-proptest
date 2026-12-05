@@ -151,7 +151,7 @@ jobs:
       fail-fast: false
       matrix:
         mm: [orc, arc]
-        suite: [t_prng, t_choices, t_gen, t_shrink, t_engine, t_values, t_stateful, t_find, t_derive, t_database]
+        suite: [t_prng, t_choices, t_gen, t_shrink, t_engine, t_values, t_stateful, t_find, t_derive, t_database, t_draws, t_regex]
     steps:
       - uses: actions/checkout@v4
 
@@ -205,7 +205,9 @@ jobs:
           fi
 
       - name: Generate API documentation (Q4)
-        run: nim doc --project --outdir:/tmp/htmldocs src/proptest.nim
+        run: |
+          nim doc --project --outdir:/tmp/htmldocs src/proptest.nim
+          nim doc --outdir:/tmp/htmldocs/proptest src/proptest/jsonvalues.nim
 
       - name: Traceability matrix (ADR-0004) and docs in step with the code (DOC5, DOC6)
         run: nimble trace

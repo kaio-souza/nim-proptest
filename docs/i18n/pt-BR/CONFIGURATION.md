@@ -144,10 +144,13 @@ Aumente quando um bug precisa de entradas longas (um buffer que enche com 256 el
 | `maxShrinks` | 2000 | `PROPTEST_MAX_SHRINKS` | >= 0 |
 | `shrinkTimeBudget` | 0 (nenhum) | | >= 0 ms |
 | `maxFailures` | 3 | | >= 1 |
+| `explain` | true | | |
 
 **`maxShrinks`**: execuções da propriedade gastas reduzindo cada falha. Os bugs de referência da biblioteca são reduzidos ao mínimo exato em 9 a 236 execuções, então 2000 é generoso; o orçamento importa quando uma execução é lenta. 0 relata o primeiro caso que falhou como foi encontrado, sem redução.
 
 **`shrinkTimeBudget`**: um limite de tempo por falha, para propriedades lentas. Quando ele é atingido, o relatório diz "Shrinking stopped at its time budget" e mostra o menor contraexemplo até ali: válido, talvez não mínimo.
+
+**`explain`**: depois do shrinking, cada entrada de um contraexemplo é testada mais 8 vezes, primeiro com o seu valor mais simples (uma string vazia, 0), depois com valores aleatórios em tamanhos do pequeno ao grande, enquanto todas as outras entradas ficam como estão. Uma entrada para a qual todo valor testado falha do mesmo jeito recebe `# other values tried fail too` no relatório (`free` no relatório JSON): a causa está nas outras entradas. É evidência, não prova: 8 valores são uma amostra. Custa até 8 execuções por entrada de cada falha; desligue quando uma execução é lenta. Não muda o contraexemplo, a semente nem nada gerado antes.
 
 **`maxFailures`**: falhas distintas (tipo de exceção ou local diferentes) mantidas e reduzidas. A exploração continua depois da primeira falha para encontrar outras, e para quando esse número é conhecido. 1 para no primeiro bug, o que é mais rápido mas esconde um segundo bug até o primeiro ser corrigido.
 

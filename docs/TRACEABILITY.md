@@ -18,6 +18,8 @@ Rules of the check:
 | G7 | Size control | done | t_choices | n/a | |
 | G8 | Edge-case bias | done | t_choices, t_gen, t_values, t_find | b_find | limits, special floats, empty and single collections (`edgeBias`); boundary hints: `near`, mined constants (ADR-0012) |
 | G9 | Float options and ranges | done | t_choices, t_gen | n/a | |
+| G10 | Strings from regular expressions | done | t_regex | b_gen, b_shrink_features | `fromRegex`; ASCII for `.` and negated classes |
+| G11 | Domain generators | done | t_regex | b_gen | `Time`, `DateTime`, `Duration`, `dateTimes`, `durations`; `domainNames`, `emails`, `urls`, `ipv4s`, `ipv6s`; `jsonNodes` (`proptest/jsonvalues`) |
 | C1 | `map`, `filter`, `flatMap` | done | t_gen, t_engine, t_values | n/a | |
 | C2 | `oneOf`, `elements`, `constant` | done | t_gen | n/a | |
 | C3 | `frequency` | done | t_derive | n/a | |
@@ -25,11 +27,14 @@ Rules of the check:
 | C5 | `sized`, `resize` | done | t_gen | n/a | the size is recorded as a choice: shrinking and replay see it |
 | C6 | `uniqueSeqs`, `sortedSeqs` | done | t_gen | n/a | `uniqueSeqs` redraws repeats, then discards like `filter` |
 | C7 | Custom generators as procs | done | t_gen | n/a | `newGen`, `arbitrary` overloads |
+| C8 | Values drawn in the body | done | t_draws | b_gen, b_shrink_features | `data in Draws`, `data.draw(g, name)`; ADR-0018 |
+| C9 | Generated functions | done | t_draws | b_gen, b_shrink_features | `funcs`, one or two arguments; memoized, results drawn lazily; a removed argument takes its result along when shrinking (late spans) |
 | S1 | Integrated shrinking | done | t_choices, t_shrink, t_values | b_shrink | |
 | S2 | Shrunk values satisfy the generator | done | t_values | n/a | |
 | S3 | Deterministic shrinking | done | t_shrink, t_engine | b_shrink | |
 | S4 | Shrink budget | done | t_shrink, t_engine, t_find | n/a | executions and time (`shrinkTimeBudget`); best counterexample so far |
 | S5 | Shrink quality targets | done | t_values | b_shrink | integers to the exact boundary, shortest strings and lists |
+| S6 | Explain | done | t_draws | b_shrink_features | 8 variations per input: the simplest value, then random at sizes up to `maxSize`; `explain` setting; JSON `free`; ADR-0018 |
 | R1 | Seed and replay command on failure | done | t_engine, t_integration | n/a | |
 | R2 | `PROPTEST_SEED` | done | t_integration | n/a | |
 | R3 | Failure database | done | t_database | n/a | ADR-0014; key from the property's code |
@@ -82,7 +87,7 @@ Rules of the check:
 | PF4 | No allocation per choice | done | t_choices | b_gen | allocation gate |
 | PF5 | Built-in generators without closures | done | bench | b_gen | `TypeGen` + `drawFrom` |
 | PF6 | Efficient shrinking | done | t_shrink | b_shrink | binary search, tried-sequence cache, merge pass |
-| PF7 | Deterministic performance gates | done | bench | b_shrink, b_gen | executions and allocations |
+| PF7 | Deterministic performance gates | done | bench | b_shrink, b_shrink_features, b_gen | executions and allocations |
 | PF8 | Time budget per property | done | t_find | n/a | `timeBudget`, `PROPTEST_TIME_BUDGET` |
 | PF9 | Compile-time benchmark | done | bench | b_compile | 50 properties over derived types: same compile time as over `int` (~3.5 s) |
 | PF10 | Lazy formatting | done | t_find | n/a | inputs formatted only for the final report; static labels do not allocate per case |

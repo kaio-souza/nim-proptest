@@ -26,6 +26,7 @@ type
     waExploring = "exploring"
     waShrinking = "shrinking a failure"
     waRerunning = "re-running the minimal failing case"
+    waExplaining = "explaining a failure"
 
 when compileOption("threads"):
   import std/[os, locks, atomics]
@@ -41,7 +42,10 @@ when compileOption("threads"):
 
   var
     lock: Lock
-    watched: Watched
+    watched: ptr Watched
+      # Shared memory, never freed: the watchdog thread is never joined, so a
+      # global `Watched` would be destroyed at exit while that thread still
+      # copies it (heap-use-after-free seen under ASan, ORC).
     armed: Atomic[bool]
     beat: Atomic[int]          # bumped at the start of every case
     activity: Atomic[int]      # a WatchActivity
@@ -123,7 +127,7 @@ when compileOption("threads"):
     while true:
       var w: Watched
       {.cast(gcsafe).}:
-        withLock lock: w = watched
+        withLock lock: w = watched[]
       let tick = if w.timeoutMs <= 0: 200 else: clamp(w.timeoutMs div 10, 5, 500)
       sleep(tick)
       if not armed.load or w.timeoutMs <= 0:
@@ -138,8 +142,12 @@ when compileOption("threads"):
       still += tick
       if still >= w.timeoutMs:
         {.cast(gcsafe).}:
-          withLock lock: w = watched
-          if armed.load: fire(w)
+          # Under the lock: `disarmWatchdog` cannot return, and the property
+          # cannot free its ChoiceSource, while `fire` reads it. `fire` ends
+          # the process.
+          withLock lock:
+            w = watched[]
+            if armed.load: fire(w)
 
   proc armWatchdog*(name, key: string; seed: uint64; timeoutMs: int;
                     src: ChoiceSource; replay, report: string): bool =
@@ -150,14 +158,15 @@ when compileOption("threads"):
     if not armed.compareExchange(expected, true): return false
     if not started:
       initLock(lock)
+      watched = createShared(Watched)
       started = true
       withLock lock:
-        watched = Watched(name: name, key: key, replay: replay, report: report,
+        watched[] = Watched(name: name, key: key, replay: replay, report: report,
                           seed: seed, timeoutMs: timeoutMs, src: cast[pointer](src))
       createThread(thread, watch)
     else:
       withLock lock:
-        watched = Watched(name: name, key: key, replay: replay, report: report,
+        watched[] = Watched(name: name, key: key, replay: replay, report: report,
                           seed: seed, timeoutMs: timeoutMs, src: cast[pointer](src))
     beat.atomicInc
     true

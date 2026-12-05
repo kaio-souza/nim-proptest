@@ -147,7 +147,56 @@ let shortLists = gen(seq[int]).resize(3)
 
 El tamaño que ve `sized` se registra con el caso, así que la reducción y la repetición ven el mismo tamaño (la reducción puede bajarlo, lo que hace los valores más simples). Úsalo como cota superior o como escala, como arriba.
 
-## 5. Fijar casos conocidos
+### Cadenas a partir de una expresión regular
+
+`fromRegex(pattern)` genera cadenas que coinciden con el patrón entero: códigos, identificadores, líneas de log, entradas de un parser.
+
+```nim
+let skus = fromRegex(r"[A-Z]{3}-\d{4}(-[a-z]{2})?")     # "AAA-0000", "QZX-0391-br"
+```
+
+Soportado: literales, `.`, clases (`[a-z_]`, `[^,]`), `\d \w \s` y sus negaciones, escapes (`\n`, `\x41`, `\.`), grupos (`(...)`, `(?:...)`, con nombre), `|`, y `* + ? {n} {n,} {n,m}`. `.` y las clases negadas dan caracteres ASCII. Las retrorreferencias, lookaround, flags en línea y anclas dentro del patrón se rechazan con `ValueError` al construir el generador. Los valores se reducen hacia la primera alternativa, menos repeticiones y el carácter más simple de cada clase (`"AAA-0000"` arriba).
+
+### Fechas y horas, cadenas de red, JSON
+
+| Generador | Valores | Se reduce hacia |
+|---|---|---|
+| `x in Time`, `x in DateTime`, `dateTimes(lo, hi)` | instantes UTC de los años 1 a 9999, o en `lo .. hi` | la época Unix (o el límite más cercano a ella), segundos enteros |
+| `x in Duration`, `durations(lo, hi)` | duraciones de cualquier signo | cero |
+| `domainNames()` | nombres de host: 1 a 3 etiquetas y un dominio de nivel superior | `a.aa` |
+| `emails()` | direcciones con parte local dot-atom | `a@a.aa` |
+| `urls()` | URLs `http`/`https` con puerto, ruta y query opcionales | `http://a.aa` |
+| `ipv4s()`, `ipv6s()` | direcciones; IPv6 en la forma de la RFC 5952 | `0.0.0.0`, `::` |
+| `jsonNodes(maxDepth)`, `x in JsonNode` | valores JSON anidados hasta `maxDepth` | `null` |
+
+Las fechas y horas vienen de `std/times` (impórtalo para nombrar los tipos). Los generadores de JSON necesitan `import proptest/jsonvalues`, lo que deja `std/json` fuera de los programas que no lo usan.
+
+### Funciones
+
+`funcs(A, results)` (y `funcs(A1, A2, results)`) genera funciones para pasar al código probado. Una función es pura, el mismo argumento da el mismo resultado, y perezosa: cada argumento nuevo sortea su resultado de `results` la primera vez que se pasa, como parte del caso. Los resultados se reducen hacia el valor más simple, y el informe muestra las llamadas que hizo la propiedad, `{argumento: resultado, ...}`:
+
+```nim
+forAll(less in funcs(int, int, bools()), xs in seq[int]):
+  check mySort(xs, less).len == xs.len     # cualquier comparador, incluso uno inconsistente
+```
+
+Llama a una función generada solo durante su propio caso. Los tipos sin `==` no pueden ser argumentos.
+
+## 5. Sortear en el cuerpo
+
+Algunos valores dependen de lo que calculó el cuerpo: un índice en una lista que el cuerpo construyó, una clave que existe en una tabla que llenó. Declara `data in Draws` y sortéalos donde se necesitan:
+
+```nim
+forAll(ops in seq[Op], data in Draws):
+  let t = buildTable(ops)
+  if t.len > 0:
+    let k = data.draw(elements(toSeq(t.keys)), "key")
+    check t.contains(k)
+```
+
+`data.draw(g, nombre)` acepta un generador o un tipo. Cada sorteo es una elección del caso como las entradas: se reduce con ellas, se repite a partir de la semilla y aparece en el informe (`key = ...`, o `draw 1`, `draw 2`... sin nombre). Prefiere entradas declaradas en `forAll` cuando el valor no depende del cuerpo: son más fáciles de leer. Un generador que lanza una excepción dentro de `draw` es un error de generador, no un fallo de la propiedad.
+
+## 6. Fijar casos conocidos
 
 `example(...)` ejecuta valores fijos antes de cualquier caso aleatorio, uno por variable. Úsalo para una regresión que nunca debe volver, o un caso que nombra la especificación:
 
@@ -158,6 +207,6 @@ forAll(user in usernames, example("root"), example("a")):
 
 Los fallos también se guardan en `.proptest/db/` y se repiten primero en las siguientes ejecuciones, hasta que pasan tres veces seguidas ([ADR-0014](../../decisions/0014-failure-database-and-examples.md)).
 
-## 6. Imprimir valores
+## 7. Imprimir valores
 
 Los informes imprimen las entradas con `$` cuando existe, y los informes con estado imprimen los argumentos de los comandos como código Nim (`showCode`): objetos como `Payment(id: 0, amount: 0, ...)`, tablas como `{1: "a"}.toTable`, valores `ref` con `nil` donde están vacíos. Si el `$` de un tipo no es legible o su constructor no es visible donde se pegará el informe, sobrecarga `show` o `showCode` para él.

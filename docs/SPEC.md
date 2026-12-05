@@ -55,6 +55,8 @@ As of 2026-11-19 the Nim package index (3 012 packages) has no property-based te
 | G7 | P0 | **Size control**: generated values start small and grow over the run; collections respect a maximum size. |
 | G8 | P1 | **Edge-case bias**: integers hit `0`, `-1`, `1`, `low`, `high`; floats hit `0.0`, `-0.0`, `NaN`, `Inf`, subnormals; collections hit empty and single-element cases, with a configurable probability. |
 | G9 | P1 | Floats: option to exclude `NaN`/`Inf`, and bounded ranges. |
+| G10 | P1 | Strings that match a regular expression, shrinking toward the first alternative, fewer repetitions and simpler characters; unsupported syntax rejected when the generator is built. |
+| G11 | P1 | Domain generators: times (`Time`, `DateTime`, `Duration`), network strings (host names, e-mail addresses, URLs, IPv4 and IPv6 addresses) valid by construction, and JSON values. |
 
 ## 6. Combinators (C)
 
@@ -67,6 +69,8 @@ As of 2026-11-19 the Nim package index (3 012 packages) has no property-based te
 | C5 | P1 | `sized` (access the current size), `resize`. |
 | C6 | P1 | Collections of distinct values and sorted collections: `uniqueSeqs`, `sortedSeqs`. |
 | C7 | P1 | Custom generators written as ordinary procs over the choice source, without implementing a shrinker. |
+| C8 | P1 | **Values drawn in the body**: a property can draw values while it runs, from generators that depend on what it computed; they shrink, replay and are reported like the inputs. |
+| C9 | P1 | **Generated functions**: pure functions as inputs, whose results are drawn lazily per new argument and shrink; the report prints the calls the property made. |
 
 ## 7. Shrinking (S)
 
@@ -77,6 +81,7 @@ As of 2026-11-19 the Nim package index (3 012 packages) has no property-based te
 | S3 | P0 | Shrinking is deterministic for a given seed. |
 | S4 | P1 | Shrinking budget: maximum steps and maximum time, configurable; the best counterexample found so far is reported when the budget runs out. |
 | S5 | P1 | Quality targets, verified by value tests: integers shrink toward 0, collections toward fewer and simpler elements, strings toward shorter and lower code points. |
+| S6 | P1 | **Explain**: after shrinking, each input of a counterexample is drawn again while the others stay fixed; inputs for which every value tried fails the same way are marked in the report and the JSON report. Configurable. |
 
 ## 8. Reproducibility (R)
 

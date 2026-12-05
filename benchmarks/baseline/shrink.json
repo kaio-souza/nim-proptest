@@ -4,8 +4,8 @@
   "mapped labels of length 4": 17,
   "int boundary 123456": 20,
   "string containing z": 23,
-  "list sum >= 1500": 68,
+  "list sum >= 1500": 69,
   "two independent bugs": 31,
-  "stateful queue (M3)": 150,
-  "stateful queue, wide steps (M3)": 236
+  "stateful queue (M3)": 151,
+  "stateful queue, wide steps (M3)": 237
 }

@@ -143,7 +143,56 @@ let shortLists = gen(seq[int]).resize(3)
 
 The size `sized` sees is recorded with the case, so shrinking and replay see the same size (shrinking may lower it, which makes values simpler). Use it as an upper bound or a scale, as above.
 
-## 5. Pinning known cases
+### Strings from a regular expression
+
+`fromRegex(pattern)` generates strings that match the whole pattern: codes, identifiers, log lines, inputs of a parser.
+
+```nim
+let skus = fromRegex(r"[A-Z]{3}-\d{4}(-[a-z]{2})?")     # "AAA-0000", "QZX-0391-br"
+```
+
+Supported: literals, `.`, classes (`[a-z_]`, `[^,]`), `\d \w \s` and their negations, escapes (`\n`, `\x41`, `\.`), groups (`(...)`, `(?:...)`, named), `|`, and `* + ? {n} {n,} {n,m}`. `.` and negated classes give ASCII characters. Backreferences, lookaround, inline flags and anchors inside the pattern are rejected with `ValueError` when the generator is built. Values shrink toward the first alternative, fewer repetitions and the simplest character of each class (`"AAA-0000"` above).
+
+### Times, network strings, JSON
+
+| Generator | Values | Shrinks toward |
+|---|---|---|
+| `x in Time`, `x in DateTime`, `dateTimes(lo, hi)` | UTC times of the years 1 to 9999, or in `lo .. hi` | the epoch (or the bound closest to it), whole seconds |
+| `x in Duration`, `durations(lo, hi)` | durations of either sign | zero |
+| `domainNames()` | host names: 1 to 3 labels and a top-level domain | `a.aa` |
+| `emails()` | addresses with a dot-atom local part | `a@a.aa` |
+| `urls()` | `http`/`https` URLs with optional port, path and query | `http://a.aa` |
+| `ipv4s()`, `ipv6s()` | addresses; IPv6 in RFC 5952 form | `0.0.0.0`, `::` |
+| `jsonNodes(maxDepth)`, `x in JsonNode` | JSON values nested up to `maxDepth` | `null` |
+
+Times come from `std/times` (import it to name the types). The JSON generators need `import proptest/jsonvalues`, which keeps `std/json` out of programs that do not use it.
+
+### Functions
+
+`funcs(A, results)` (and `funcs(A1, A2, results)`) generates functions to pass to the code under test. A function is pure, the same argument giving the same result, and lazy: each new argument draws its result from `results` when it is first passed, as part of the case. Results shrink toward the simplest value, and the report prints the calls the property made, `{argument: result, ...}`:
+
+```nim
+forAll(less in funcs(int, int, bools()), xs in seq[int]):
+  check mySort(xs, less).len == xs.len     # any comparator, even an inconsistent one
+```
+
+Call a generated function only during its own case. Types without `==` cannot be arguments.
+
+## 5. Drawing in the body
+
+Some values depend on what the body computed: an index into a list the body built, a key that exists in a table it filled. Declare `data in Draws` and draw them where they are needed:
+
+```nim
+forAll(ops in seq[Op], data in Draws):
+  let t = buildTable(ops)
+  if t.len > 0:
+    let k = data.draw(elements(toSeq(t.keys)), "key")
+    check t.contains(k)
+```
+
+`data.draw(g, name)` takes a generator or a type. Each draw is a choice of the case like the inputs: it shrinks with them, replays from the seed, and appears in the report (`key = ...`, or `draw 1`, `draw 2`... without a name). Prefer inputs declared in `forAll` when the value does not depend on the body: they are simpler to read. A generator that raises inside `draw` is a generator error, not a failure of the property.
+
+## 6. Pinning known cases
 
 `example(...)` runs fixed values before any random case, one per variable. Use it for a regression that must never come back, or a case the specification names:
 
@@ -154,6 +203,6 @@ forAll(user in usernames, example("root"), example("a")):
 
 Failures are also saved in `.proptest/db/` and replayed first on the next runs, until they pass three times in a row ([ADR-0014](decisions/0014-failure-database-and-examples.md)).
 
-## 6. Printing values
+## 7. Printing values
 
 Reports print inputs with `$` when it exists, and stateful reports print command arguments as Nim code (`showCode`): objects as `Payment(id: 0, amount: 0, ...)`, tables as `{1: "a"}.toTable`, `ref` values with `nil` where empty. If a type's `$` is not readable or its constructor is not visible where the report will be pasted, overload `show` or `showCode` for it.

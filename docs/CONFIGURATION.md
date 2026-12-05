@@ -135,10 +135,13 @@ Raise it when a bug needs long inputs (a buffer that fills at 256 elements); low
 | `maxShrinks` | 2000 | `PROPTEST_MAX_SHRINKS` | >= 0 |
 | `shrinkTimeBudget` | 0 (none) | | >= 0 ms |
 | `maxFailures` | 3 | | >= 1 |
+| `explain` | true | | |
 
 **`maxShrinks`**: property executions spent shrinking each failure. The library's reference bugs shrink to their exact minimum in 9 to 236 executions, so 2000 is generous; the budget matters when one execution is slow. 0 reports the first failing case as found, unshrunk.
 
 **`shrinkTimeBudget`**: a time cap per failure, for slow properties. When it hits, the report says "Shrinking stopped at its time budget" and shows the smallest counterexample so far: valid, maybe not minimal.
+
+**`explain`**: after shrinking, each input of a counterexample is tried 8 more times, first with its simplest value (an empty string, 0), then with random values at sizes from small to large, while every other input stays as it is. An input for which every value tried fails the same way gets `# other values tried fail too` in the report (`free` in the JSON report): the cause is in the other inputs. It is evidence, not proof: 8 values are a sample. It costs up to 8 executions per input of each failure; turn it off when one execution is slow. It does not change the counterexample, the seed or anything generated before it.
 
 **`maxFailures`**: distinct failures (different exception type or location) kept and shrunk. Exploration goes on after the first failure to find others, and stops once this many are known. 1 stops at the first bug, which is faster but hides a second bug until the first is fixed.
 

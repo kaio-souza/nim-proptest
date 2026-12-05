@@ -147,7 +147,56 @@ let shortLists = gen(seq[int]).resize(3)
 
 `sized` 看到的规模会随用例一起记录，因此收缩和重放看到的是同一个规模（收缩可能会降低它，从而让值更简单）。像上面那样，把它用作上界或比例。
 
-## 5. 固定已知用例
+### 由正则表达式生成字符串
+
+`fromRegex(pattern)` 生成整体匹配该模式的字符串：编码、标识符、日志行、解析器的输入。
+
+```nim
+let skus = fromRegex(r"[A-Z]{3}-\d{4}(-[a-z]{2})?")     # "AAA-0000", "QZX-0391-br"
+```
+
+支持：字面量、`.`、字符类（`[a-z_]`、`[^,]`）、`\d \w \s` 及其取反、转义（`\n`、`\x41`、`\.`）、分组（`(...)`、`(?:...)`、命名分组）、`|`，以及 `* + ? {n} {n,} {n,m}`。`.` 和取反字符类只产生 ASCII 字符。反向引用、环视、内联标志以及模式中间的锚点会在构建生成器时以 `ValueError` 拒绝。值会收缩到第一个分支、更少的重复以及每个字符类中最简单的字符（上例中为 `"AAA-0000"`）。
+
+### 日期时间、网络字符串、JSON
+
+| 生成器 | 值 | 收缩目标 |
+|---|---|---|
+| `x in Time`、`x in DateTime`、`dateTimes(lo, hi)` | 公元 1 到 9999 年的 UTC 时间，或 `lo .. hi` 之内 | Unix 纪元（或离它最近的边界）、整秒 |
+| `x in Duration`、`durations(lo, hi)` | 任意符号的时长 | 零 |
+| `domainNames()` | 主机名：1 到 3 个标签加一个顶级域 | `a.aa` |
+| `emails()` | 本地部分为 dot-atom 的地址 | `a@a.aa` |
+| `urls()` | 带可选端口、路径和查询的 `http`/`https` URL | `http://a.aa` |
+| `ipv4s()`、`ipv6s()` | 地址；IPv6 采用 RFC 5952 形式 | `0.0.0.0`、`::` |
+| `jsonNodes(maxDepth)`、`x in JsonNode` | 嵌套深度不超过 `maxDepth` 的 JSON 值 | `null` |
+
+日期时间来自 `std/times`（导入它才能写出这些类型名）。JSON 生成器需要 `import proptest/jsonvalues`，这样不使用它的程序就不会引入 `std/json`。
+
+### 函数
+
+`funcs(A, results)`（以及 `funcs(A1, A2, results)`）生成可传给被测代码的函数。函数是纯的，相同参数给出相同结果；也是惰性的：每个新参数在第一次传入时从 `results` 抽取其结果，作为该用例的一部分。结果会收缩到最简单的值，报告会打印属性实际进行的调用，`{参数: 结果, ...}`：
+
+```nim
+forAll(less in funcs(int, int, bools()), xs in seq[int]):
+  check mySort(xs, less).len == xs.len     # 任意比较器，即使是不一致的
+```
+
+只在生成函数所属的用例中调用它。没有 `==` 的类型不能作为参数。
+
+## 5. 在属性体中抽取
+
+有些值依赖于属性体算出的东西：属性体构建的列表中的下标，它填充的表中存在的键。声明 `data in Draws`，在需要的地方抽取：
+
+```nim
+forAll(ops in seq[Op], data in Draws):
+  let t = buildTable(ops)
+  if t.len > 0:
+    let k = data.draw(elements(toSeq(t.keys)), "key")
+    check t.contains(k)
+```
+
+`data.draw(g, 名字)` 接受一个生成器或一个类型。每次抽取和输入一样是该用例的选择：随输入一起收缩，可由种子重放，并出现在报告中（`key = ...`，没有名字时为 `draw 1`、`draw 2`……）。当值不依赖属性体时，优先使用在 `forAll` 中声明的输入：它们更易读。在 `draw` 中抛出异常的生成器属于生成器错误，而不是属性失败。
+
+## 6. 固定已知用例
 
 `example(...)` 在任何随机用例之前运行固定的值，每个变量一个。把它用于绝不能再出现的回归，或者规格中点名的用例：
 
@@ -158,6 +207,6 @@ forAll(user in usernames, example("root"), example("a")):
 
 失败也会被保存在 `.proptest/db/` 中，并在后续运行中优先重放，直到连续通过三次为止（[ADR-0014](../../decisions/0014-failure-database-and-examples.md)）。
 
-## 6. 打印值
+## 7. 打印值
 
 报告在存在 `$` 时用它打印输入，有状态报告则把命令参数打印为 Nim 代码（`showCode`）：对象打印为 `Payment(id: 0, amount: 0, ...)`，表打印为 `{1: "a"}.toTable`，`ref` 值在为空处打印 `nil`。如果某个类型的 `$` 不可读，或者在报告将被粘贴的地方看不到它的构造器，就为它重载 `show` 或 `showCode`。

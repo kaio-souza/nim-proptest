@@ -6,7 +6,49 @@
 
 Uma **biblioteca de testes baseados em propriedades para a linguagem [Nim](https://nim-lang.org)**, distribuída como pacote Nimble. Declare uma regra, deixe a biblioteca gerar as entradas e receba a **menor** entrada que a quebra.
 
-> Propriedades sobre tipos nativos e **seus próprios objetos, sem código de gerador**, e testes stateful (baseados em modelo), com shrinking automático, falhas repetidas primeiro na execução seguinte, estatísticas de cobertura e exploração que busca valores de fronteira. Versão 1.0: a API e os valores gerados para uma seed seguem a [política de estabilidade](STABILITY.md). Veja os [recursos](#features).
+> Propriedades sobre tipos nativos e **seus próprios objetos, sem código de gerador**, e testes stateful (baseados em modelo), com shrinking automático, falhas repetidas primeiro na execução seguinte, estatísticas de cobertura e exploração que busca valores de fronteira. Versão 1.1: a API e os valores gerados para uma seed seguem a [política de estabilidade](STABILITY.md). Veja os [recursos](#features).
+
+## Por que testes baseados em propriedades?
+
+Um teste por exemplos verifica os casos em que você pensou. Os bugs moram nos casos em que você não pensou: a lista vazia, o centavo que sobra de uma divisão, o dia 31 do mês, o nome com acento, a terceira tentativa. Com o proptest você declara uma **regra que vale para qualquer entrada**, e a biblioteca testa centenas de entradas por execução, puxando para os casos de borda onde os bugs se escondem (0, vazio, limites, caracteres especiais). Quando uma entrada quebra a regra, ela a reduz até a **mais simples** que ainda quebra, mostra como repeti-la e a testa primeiro na próxima execução.
+
+Um bug real em poucas linhas: dividir a conta entre pessoas.
+
+```nim
+import proptest, std/[unittest, math]
+
+proc splitBill(totalCents, people: int): seq[int] =
+  ## Each person pays an equal share.
+  let share = totalCents div people
+  for _ in 1 .. people: result.add share
+
+suite "billing":
+  test "splitting a bill never loses money":
+    forAll(total in ints(0, 1_000_000), people in ints(1, 20)):
+      check splitBill(total, people).sum == total
+```
+
+Um teste como `check splitBill(100, 4) == @[25, 25, 25, 25]` passa. A propriedade falha na hora, e o relatório aponta o menor caso, não um número grande qualquer: um centavo dividido entre duas pessoas some.
+
+```
+Counterexample (2 choices, 8 shrink executions):
+  total = 1
+  people = 2
+Error: [PropertyFailed] check failed: splitBill(total, people).sum == total
+      splitBill(total, people).sum was 0
+```
+
+### Onde isso ajuda no dia a dia
+
+- **Salvar e carregar dados** (JSON, linhas de banco, arquivos, payloads de API): `decode(encode(x)) == x` para qualquer valor dos seus tipos, sem código de gerador. Pega campos perdidos, escape, fuso horário e precisão de float.
+- **Dinheiro e regras de negócio**: os totais fecham, um desconto nunca deixa o preço negativo, o imposto das partes é igual ao imposto do todo, o estoque nunca fica abaixo de zero.
+- **Parsers e validadores**: tudo o que o validador aceita, o parser processa; entradas realistas vêm de `emails()`, `urls()`, `fromRegex(...)`.
+- **Datas e agendamentos**: somar e depois subtrair uma duração volta ao mesmo instante; datas recorrentes em fim de mês, anos bissextos e fusos horários (`dateTimes`, `durations`).
+- **Refatorações e otimizações**: a função nova devolve o mesmo que a antiga para qualquer entrada. O código antigo vira o teste.
+- **Coleções e paginação**: ordenar, remover duplicados, filtrar e paginar nunca perdem nem duplicam um item.
+- **Componentes com estado** (um carrinho, um cache, um pool de conexões, um circuit breaker): sequências aleatórias de operações são comparadas com um modelo simples, e uma falha volta como a menor sequência que a provoca ([guia stateful](STATEFUL.md)).
+
+Propriedades complementam os testes por exemplos, não os substituem. Uma boa primeira propriedade costuma ser uma ida e volta ou "nunca perde nada". Mais no [livro de padrões](PATTERNS.md).
 
 ## Instalação
 
@@ -109,6 +151,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 | `verbosity` | `vNormal` | `vQuiet`, `vNormal`, `vVerbose` (cada caso, cada estatística), `vDebug` (passos do shrinking) |
 | `suppress` | `{}` | Health checks a pular: `hcLargeData`, `hcFewDistinct`, `hcSlowGeneration` |
 | `hangTimeout` | 0 (desligado) | Watchdog: um caso que roda por mais tempo (ms) é relatado e salvo, e o programa sai com código 1 |
+| `explain` | true | Depois do shrinking, marca as entradas cujo valor não importa para a falha |
 | `report` | `PROPTEST_REPORT` | Arquivo JSON Lines ao qual cada resultado é anexado; vazio: nenhum |
 | `seed` | aleatória | Fixa a seed da execução |
 | `name` | `file:line` | Nome da propriedade; dele deriva sua própria seed |
@@ -128,7 +171,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 <a id="json-report-for-ci"></a>
 ### Relatório JSON para CI
 
-`PROPTEST_REPORT=proptest-report.jsonl nimble test` anexa uma linha de JSON por propriedade a esse arquivo (ele é criado junto com seu diretório; vários programas de teste podem compartilhá-lo). Cada linha tem `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, ou `hung` vindo do [watchdog](TROUBLESHOOTING.md#the-test-hangs), cuja linha tem menos campos), `passed`, `seed` (uma string: não cabe num número JSON), `program`, `replay` (o comando que repete a execução), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` para `cover`), `targets` (`label`, `best`: a melhor pontuação de `target` por nome), `warnings`, e `failures`: `kind` e `location` (a assinatura da falha), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`), `machine` e `steps` para máquinas de estado, `stackTrace`. Campos podem ser acrescentados; um campo que muda de significado ou desaparece incrementa `format`.
+`PROPTEST_REPORT=proptest-report.jsonl nimble test` anexa uma linha de JSON por propriedade a esse arquivo (ele é criado junto com seu diretório; vários programas de teste podem compartilhá-lo). Cada linha tem `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, ou `hung` vindo do [watchdog](TROUBLESHOOTING.md#the-test-hangs), cuja linha tem menos campos), `passed`, `seed` (uma string: não cabe num número JSON), `program`, `replay` (o comando que repete a execução), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` para `cover`), `targets` (`label`, `best`: a melhor pontuação de `target` por nome), `warnings`, e `failures`: `kind` e `location` (a assinatura da falha), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`, `free`: outros valores testados para ela também falham), `machine` e `steps` para máquinas de estado, `stackTrace`. Campos podem ser acrescentados; um campo que muda de significado ou desaparece incrementa `format`.
 
 ```sh
 jq -r 'select(.passed | not) | "\(.name): \(.status), \(.replay)"' proptest-report.jsonl
@@ -179,6 +222,11 @@ Objetos, case objects, `distinct` e objetos `ref` são derivados campo a campo; 
 | `constant(v)` | sempre `v` | |
 | `g.map(f)`, `g.filter(pred)`, `g.flatMap(f)` | valores transformados | através do gerador original |
 | `gen(T)` | o gerador inferido pelo tipo, como valor | |
+| `fromRegex(pattern)` | strings que casam com `pattern` inteiro | a primeira alternativa, menos repetições, os caracteres mais simples |
+| `funcs(A, results)`, `funcs(A1, A2, results)` | funções puras; cada argumento novo sorteia seu resultado de `results` (ou de um tipo) | o resultado mais simples para cada chamada |
+| `dateTimes(lo, hi)`, `durations(lo, hi)`; `x in Time`, `DateTime`, `Duration` (tipos de `std/times`) | instantes UTC dos anos 1 a 9999, durações | a época Unix, segundos inteiros; zero |
+| `domainNames()`, `emails()`, `urls()`, `ipv4s()`, `ipv6s()` | strings de rede válidas | `a.aa`, `a@a.aa`, `http://a.aa`, `0.0.0.0`, `::` |
+| `jsonNodes(maxDepth)`, `x in JsonNode` (com `import proptest/jsonvalues`) | valores JSON, aninhados | `null` |
 
 Você nunca escreve um shrinker: todo gerador, inclusive cadeias de `map`, `filter` e `flatMap`, é reduzido automaticamente, e os valores reduzidos continuam satisfazendo o filtro.
 
@@ -199,6 +247,30 @@ let sortedPairs = newGen(proc(src: ChoiceSource): (int, int) =
   let a = src.drawInt(-100, 100)
   let b = src.drawInt(a, 100)
   (a, b))
+```
+
+### Sorteando no corpo
+
+Quando um valor depende do que o corpo calculou, sorteie-o ali. Declare `data in Draws` e chame `data.draw(gerador ou tipo, nome)`; cada sorteio faz parte do caso, então é reduzido e repetido junto com as entradas, e o relatório o lista:
+
+```nim
+forAll(xs in seqs(ints(), minLen = 1), data in Draws):
+  let i = data.draw(ints(0, xs.len - 1), "i")   # um índice válido deste xs
+  var ys = xs
+  ys.delete(i)
+  check ys.len == xs.len - 1
+```
+
+### Funções como entradas
+
+`funcs(A, results)` gera funções para passar ao código testado (callbacks, `map`, comparadores). Cada uma é pura: o mesmo argumento dá o mesmo resultado. Cada argumento novo sorteia seu resultado quando é passado pela primeira vez. O relatório mostra as chamadas que a propriedade fez:
+
+```nim
+forAll(f in funcs(int, ints(0, 10)), xs in seq[int]):
+  check xs.map(f).len == xs.len
+```
+```
+    f = {0: 7, 1: 0}
 ```
 
 ## Encontrando mais bugs e vendo o que foi testado
@@ -259,6 +331,17 @@ if not r.passed:
 
 `r.status` é um dos valores acima; `r.runSeed` repete a execução; `r.casesRun`, `r.discarded`, `r.labels` e `r.warnings` guardam as estatísticas e os health checks que o relatório imprime. Cada falha também tem `choices` (sua sequência mínima de escolhas), `shrinkExecutions`, `shrinkStopped` (o shrinking atingiu `shrinkTimeBudget`), `flaky` e `stackTrace`.
 
+**O que importa no contraexemplo**: depois do shrinking, cada entrada é sorteada de novo algumas vezes (valores pequenos e grandes) enquanto as outras ficam fixas. Quando todo valor testado ainda falha do mesmo jeito, o relatório diz isso, e o que sobra é a causa:
+
+```
+  Counterexample (7 choices, 28 shrink executions):
+    s = "aa"
+    n = 1
+    verbose = false  # other values tried fail too
+```
+
+`explain = false` pula essa etapa (custa cerca de 8 execuções por entrada de cada falha).
+
 Até `maxFailures` bugs **distintos** (tipo de exceção ou local diferentes) são relatados separadamente, cada um reduzido por conta própria; o shrinking nunca transforma um bug em outro.
 
 **Reproduzindo**: todo relatório imprime `PROPTEST_SEED=<n>`; rode o mesmo binário com ela para obter os mesmos casos e o mesmo contraexemplo. A seed também é gravada em `.proptest/last-run` antes do primeiro caso, então sobrevive a um crash.
@@ -288,6 +371,8 @@ forAll(x in int, s in string, example(0, ""), example(-1, "a")): ...
 - Referência de configuração e guia de solução de problemas, verificados contra o código no CI
 - Política de estabilidade: uma seed se repete entre versões patch, verificada por um golden snapshot ([STABILITY.md](STABILITY.md))
 - `sized`, `resize`, `uniqueSeqs`, `sortedSeqs`, exploração direcionada (`target`)
+- Valores sorteados no corpo (`Draws`), funções geradas (`funcs`) e entradas que não importam marcadas no relatório (explain)
+- Strings a partir de expressões regulares (`fromRegex`); datas e horas, strings de rede e valores JSON
 - Watchdog (opcional, `PROPTEST_HANG_TIMEOUT`): um caso que nunca retorna é relatado (entradas, escolhas, repetição) e salvo, em vez de travar a execução (requer `--threads:on`, o padrão do Nim)
 
 ## Limitações conhecidas
@@ -351,7 +436,7 @@ O tempo é um comando (`command advance(ms in ints(0, 2000))` movendo um relógi
 - 158 testes, passando em `orc`/`arc` × threads ligadas/desligadas × debug/release; ASan, UBSan e verificação de vazamentos limpos.
 - O PRNG e o hash batem com as implementações de referência em C de seus autores e com os vetores oficiais do FNV-1a (golden tests).
 - Testes de valor: cada bug de referência da [SPEC](../../SPEC.md) é reduzido ao seu contraexemplo mínimo exato; dois bugs independentes são ambos relatados, e o shrinking nunca escorrega de um bug para outro (verificado em 20 seeds).
-- Gates determinísticos no CI: reduzir cada bug de referência leva de 9 a 236 execuções (baseline em `benchmarks/baseline/shrink.json`); bugs plantados precisam continuar sendo encontrados em tantas seeds quanto no baseline (`benchmarks/baseline/find.json`); sortear escolhas e executar passos stateful nunca aloca memória, e um teste verifica o mesmo para labels estáticos.
+- Gates determinísticos no CI: reduzir cada bug de referência leva de 9 a 236 execuções (baselines em `benchmarks/baseline/shrink.json` e `shrink_features.json`); bugs plantados precisam continuar sendo encontrados em tantas seeds quanto no baseline (`benchmarks/baseline/find.json`); sortear escolhas e executar passos stateful nunca aloca memória, e um teste verifica o mesmo para labels estáticos.
 - Primeiro usuário externo: o teste de modelo de [`nim-circuit-breaker`](https://github.com/kaio-souza/nim-circuit-break) roda 1000 sequências aleatórias contra seu breaker.
 - Todo requisito tem uma linha em [`TRACEABILITY.md`](../../TRACEABILITY.md), verificada por `nimble trace`. Decisões de design: [`decisions/`](../../decisions/README.md).
 

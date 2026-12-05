@@ -2,6 +2,60 @@
 
 All notable changes. Versions follow semantic versioning. Any change to the values generated for a given seed is listed under **Generation changes**, and happens only in a minor release ([stability policy](docs/STABILITY.md)).
 
+## v1.1.0 (2026-12-05)
+
+### Added
+- Values drawn in the body (C8, ADR-0018): `forAll(..., data in Draws)`,
+  then `data.draw(generator or type, name)`. Draws are choices of the case:
+  they shrink, replay and are reported like the inputs (`draw 1`, ... when
+  unnamed). A generator raising inside `draw` is a generator error.
+- Generated functions (C9): `funcs(A, results)`, `funcs(A1, A2, results)`,
+  with a generator or a type for the results. Pure (memoized per
+  argument) and lazy (each new argument draws its result). The report
+  prints the calls the property made, `{argument: result, ...}`.
+- Explain (S6, ADR-0018): after shrinking, each input of a counterexample
+  is tried 8 more times, its simplest value first, then random values at
+  sizes up to `maxSize`, with the other inputs fixed. Inputs for which
+  every value tried fails the same way are marked
+  `# other values tried fail too` in the report and `"free": true` in the
+  JSON report (a new field of `format` 1). Setting `explain` (default true).
+- `fromRegex(pattern)` (G10): strings that match a regular expression.
+- Domain generators (G11): `x in Time`, `x in DateTime`, `x in Duration`,
+  `dateTimes(lo, hi)`, `durations(lo, hi)`; `domainNames()`, `emails()`,
+  `urls()`, `ipv4s()`, `ipv6s()`; `jsonNodes(maxDepth)` and `x in JsonNode`
+  with `import proptest/jsonvalues`.
+- README (every language): a section on what property-based testing is for,
+  with a real bug and everyday uses; the same example runs in
+  `examples/quickstart.nim`.
+- Benchmarks: `b_gen` measures draws, generated functions, `fromRegex` and
+  domain generators; `b_shrink_features` gates shrink executions for draws,
+  functions and regex strings (`baseline/shrink_features.json`, part of
+  `nimble gate`) and times the explain phase. It is a separate program
+  because mined constants (ADR-0012) are shared by the whole program.
+
+### Fixed
+- Watchdog (`hangTimeout`, RL10): at program exit the global holding the
+  watched property was destroyed while the watchdog thread could still copy
+  it, a heap-use-after-free that AddressSanitizer caught in about 1 run in
+  20 of `t_engine` (ORC); present since 1.0. The state now lives in shared
+  memory that is never freed, and the report on a hang is written under the
+  lock, so the property cannot free its choice source meanwhile.
+
+### Generation changes
+- `x in Time` and `x in Duration` were derived field by field from the
+  objects of `std/times`; they now have their own generators (UTC times of
+  the years 1 to 9999, shrinking toward the epoch and whole seconds;
+  durations shrinking toward zero). Seeds and failure database entries of
+  properties over these types replay as other values. Every other
+  generator and the exploration are unchanged.
+- Shrinking: two fallback passes (ADR-0018). `deleteWithLate` deletes an
+  argument together with the result a generated function drew for it;
+  `minimizeDuplicates` lowers repeated choice values together. They run
+  only when every other pass is stuck, so counterexamples are unchanged,
+  but the candidates tried differ: the golden snapshot changed in its shrink
+  samples and gained a section, and three reference bugs of `b_shrink` take
+  one more execution.
+
 ## v1.0.0 (2026-11-20)
 
 First stable release: from here on, the API and the values generated for a

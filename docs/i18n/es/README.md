@@ -6,7 +6,49 @@
 
 Una **biblioteca de pruebas basadas en propiedades para el lenguaje [Nim](https://nim-lang.org)**, distribuida como paquete Nimble. Enuncia una regla, deja que la biblioteca genere las entradas y obtén la entrada **más pequeña** que la rompe.
 
-> Propiedades sobre tipos nativos y **tus propios objetos sin código de generador**, y pruebas con estado (basadas en modelos), con reducción (shrinking) automática, fallos que se repiten primero en la siguiente ejecución, estadísticas de cobertura y exploración que busca valores frontera. Versión 1.0: la API y los valores generados para una semilla siguen la [política de estabilidad](STABILITY.md). Consulta las [funcionalidades](#features).
+> Propiedades sobre tipos nativos y **tus propios objetos sin código de generador**, y pruebas con estado (basadas en modelos), con reducción (shrinking) automática, fallos que se repiten primero en la siguiente ejecución, estadísticas de cobertura y exploración que busca valores frontera. Versión 1.1: la API y los valores generados para una semilla siguen la [política de estabilidad](STABILITY.md). Consulta las [funcionalidades](#features).
+
+## ¿Por qué pruebas basadas en propiedades?
+
+Una prueba con ejemplos comprueba los casos en los que pensaste. Los bugs viven en los casos en los que no pensaste: la lista vacía, el céntimo que sobra de una división, el día 31 del mes, el nombre con tilde, el tercer reintento. Con proptest enuncias una **regla que debe cumplirse para cualquier entrada**, y la biblioteca prueba cientos de entradas por ejecución, inclinándose hacia los casos frontera donde se esconden los bugs (0, vacío, límites, caracteres especiales). Cuando una entrada rompe la regla, la reduce a la **más simple** que todavía la rompe, muestra cómo repetirla y la prueba primero en la siguiente ejecución.
+
+Un bug real en pocas líneas: dividir la cuenta entre personas.
+
+```nim
+import proptest, std/[unittest, math]
+
+proc splitBill(totalCents, people: int): seq[int] =
+  ## Each person pays an equal share.
+  let share = totalCents div people
+  for _ in 1 .. people: result.add share
+
+suite "billing":
+  test "splitting a bill never loses money":
+    forAll(total in ints(0, 1_000_000), people in ints(1, 20)):
+      check splitBill(total, people).sum == total
+```
+
+Una prueba como `check splitBill(100, 4) == @[25, 25, 25, 25]` pasa. La propiedad falla enseguida, y el informe señala el caso más pequeño, no un número grande cualquiera: un céntimo dividido entre dos personas desaparece.
+
+```
+Counterexample (2 choices, 8 shrink executions):
+  total = 1
+  people = 2
+Error: [PropertyFailed] check failed: splitBill(total, people).sum == total
+      splitBill(total, people).sum was 0
+```
+
+### Dónde ayuda en el día a día
+
+- **Guardar y cargar datos** (JSON, filas de base de datos, archivos, payloads de API): `decode(encode(x)) == x` para cualquier valor de tus tipos, sin código de generador. Detecta campos perdidos, escapes, zonas horarias y precisión de float.
+- **Dinero y reglas de negocio**: los totales cuadran, un descuento nunca deja un precio negativo, el impuesto de las partes es igual al del total, el stock nunca baja de cero.
+- **Parsers y validadores**: todo lo que el validador acepta, el parser lo procesa; las entradas realistas salen de `emails()`, `urls()`, `fromRegex(...)`.
+- **Fechas y calendarios**: sumar y luego restar una duración vuelve al mismo instante; fechas recurrentes a fin de mes, años bisiestos y zonas horarias (`dateTimes`, `durations`).
+- **Refactorizaciones y optimizaciones**: la función nueva devuelve lo mismo que la antigua para cualquier entrada. El código antiguo se convierte en la prueba.
+- **Colecciones y paginación**: ordenar, quitar duplicados, filtrar y paginar nunca pierden ni duplican un elemento.
+- **Componentes con estado** (un carrito, una caché, un pool de conexiones, un circuit breaker): secuencias aleatorias de operaciones se comparan con un modelo simple, y un fallo vuelve como la secuencia más corta que lo provoca ([guía de pruebas con estado](STATEFUL.md)).
+
+Las propiedades complementan las pruebas con ejemplos, no las sustituyen. Una buena primera propiedad suele ser un viaje de ida y vuelta o «nunca pierde nada». Más en el [recetario de patrones](PATTERNS.md).
 
 ## Instalación
 
@@ -109,6 +151,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 | `verbosity` | `vNormal` | `vQuiet`, `vNormal`, `vVerbose` (cada caso, cada estadística), `vDebug` (pasos de reducción) |
 | `suppress` | `{}` | Health checks que omitir: `hcLargeData`, `hcFewDistinct`, `hcSlowGeneration` |
 | `hangTimeout` | 0 (desactivado) | Watchdog: un caso que tarda más (ms) se informa y se guarda, y el programa termina con código 1 |
+| `explain` | true | Tras la reducción, marca las entradas cuyo valor no importa para el fallo |
 | `report` | `PROPTEST_REPORT` | Archivo JSON Lines al que se añade cada resultado; vacío: ninguno |
 | `seed` | aleatoria | Fija la semilla de la ejecución |
 | `name` | `file:line` | Nombre de la propiedad; de él deriva su propia semilla |
@@ -128,7 +171,7 @@ forAll(initSettings(cases = 500, maxShrinks = 5_000), x in int8): ...
 <a id="json-report-for-ci"></a>
 ### Informe JSON para CI
 
-`PROPTEST_REPORT=proptest-report.jsonl nimble test` añade una línea de JSON por propiedad a ese archivo (se crea junto con su directorio; varios programas de prueba pueden compartirlo). Cada línea tiene `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, o `hung` desde el [watchdog](TROUBLESHOOTING.md#the-test-hangs), cuya línea tiene menos campos), `passed`, `seed` (una cadena: no cabe en un número JSON), `program`, `replay` (el comando que repite la ejecución), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` para `cover`), `targets` (`label`, `best`: la mejor puntuación de `target` por nombre), `warnings`, y `failures`: `kind` y `location` (la firma del fallo), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`), `machine` y `steps` para máquinas de estado, `stackTrace`. Se pueden añadir campos; un campo que cambia de significado o desaparece incrementa `format`.
+`PROPTEST_REPORT=proptest-report.jsonl nimble test` añade una línea de JSON por propiedad a ese archivo (se crea junto con su directorio; varios programas de prueba pueden compartirlo). Cada línea tiene `format` (1), `name`, `status` (`passed`, `failed`, `flaky`, `gaveUp`, `generatorError`, `insufficientCoverage`, o `hung` desde el [watchdog](TROUBLESHOOTING.md#the-test-hangs), cuya línea tiene menos campos), `passed`, `seed` (una cadena: no cabe en un número JSON), `program`, `replay` (el comando que repite la ejecución), `casesPassed`, `discarded`, `firstFailureAt`, `durationMs`, `message`, `labeledCases`, `labels` (`name`, `kind`, `cases`, `events`, `required` para `cover`), `targets` (`label`, `best`: la mejor puntuación de `target` por nombre), `warnings`, y `failures`: `kind` y `location` (la firma del fallo), `message`, `source` (`explored`, `database`, `example`), `flaky`, `choices`, `shrinkExecutions`, `shrinkStopped`, `inputs` (`name`, `value`, `free`: otros valores probados para ella también fallan), `machine` y `steps` para máquinas de estado, `stackTrace`. Se pueden añadir campos; un campo que cambia de significado o desaparece incrementa `format`.
 
 ```sh
 jq -r 'select(.passed | not) | "\(.name): \(.status), \(.replay)"' proptest-report.jsonl
@@ -179,6 +222,11 @@ Los objetos, los case objects, `distinct` y los objetos `ref` se derivan campo a
 | `constant(v)` | siempre `v` | |
 | `g.map(f)`, `g.filter(pred)`, `g.flatMap(f)` | valores transformados | a través del generador original |
 | `gen(T)` | el generador inferido por el tipo, como valor | |
+| `fromRegex(pattern)` | cadenas que coinciden con `pattern` entero | la primera alternativa, menos repeticiones, los caracteres más simples |
+| `funcs(A, results)`, `funcs(A1, A2, results)` | funciones puras; cada argumento nuevo sortea su resultado de `results` (o de un tipo) | el resultado más simple para cada llamada |
+| `dateTimes(lo, hi)`, `durations(lo, hi)`; `x in Time`, `DateTime`, `Duration` (tipos de `std/times`) | instantes UTC de los años 1 a 9999, duraciones | la época Unix, segundos enteros; cero |
+| `domainNames()`, `emails()`, `urls()`, `ipv4s()`, `ipv6s()` | cadenas de red válidas | `a.aa`, `a@a.aa`, `http://a.aa`, `0.0.0.0`, `::` |
+| `jsonNodes(maxDepth)`, `x in JsonNode` (con `import proptest/jsonvalues`) | valores JSON, anidados | `null` |
 
 Nunca escribes un reductor: todo generador, incluidas las cadenas de `map`, `filter` y `flatMap`, se reduce automáticamente, y los valores reducidos siguen cumpliendo el filtro.
 
@@ -199,6 +247,30 @@ let sortedPairs = newGen(proc(src: ChoiceSource): (int, int) =
   let a = src.drawInt(-100, 100)
   let b = src.drawInt(a, 100)
   (a, b))
+```
+
+### Sortear en el cuerpo
+
+Cuando un valor depende de lo que calculó el cuerpo, sortéalo ahí. Declara `data in Draws` y llama a `data.draw(generador o tipo, nombre)`; cada sorteo forma parte del caso, así que se reduce y se repite junto con las entradas, y el informe lo lista:
+
+```nim
+forAll(xs in seqs(ints(), minLen = 1), data in Draws):
+  let i = data.draw(ints(0, xs.len - 1), "i")   # un índice válido de este xs
+  var ys = xs
+  ys.delete(i)
+  check ys.len == xs.len - 1
+```
+
+### Funciones como entradas
+
+`funcs(A, results)` genera funciones para pasar al código probado (callbacks, `map`, comparadores). Cada una es pura: el mismo argumento da el mismo resultado. Cada argumento nuevo sortea su resultado la primera vez que se pasa. El informe muestra las llamadas que hizo la propiedad:
+
+```nim
+forAll(f in funcs(int, ints(0, 10)), xs in seq[int]):
+  check xs.map(f).len == xs.len
+```
+```
+    f = {0: 7, 1: 0}
 ```
 
 ## Encontrar más bugs y ver qué se probó
@@ -259,6 +331,17 @@ if not r.passed:
 
 `r.status` es uno de los valores de arriba; `r.runSeed` repite la ejecución; `r.casesRun`, `r.discarded`, `r.labels` y `r.warnings` contienen las estadísticas y los health checks que imprime el informe. Cada fallo tiene además `choices` (su secuencia mínima de elecciones), `shrinkExecutions`, `shrinkStopped` (la reducción alcanzó `shrinkTimeBudget`), `flaky` y `stackTrace`.
 
+**Qué importa en el contraejemplo**: tras la reducción, cada entrada se sortea de nuevo unas cuantas veces (valores pequeños y grandes) mientras las demás quedan fijas. Cuando todo valor probado sigue fallando igual, el informe lo dice, y lo que queda es la causa:
+
+```
+  Counterexample (7 choices, 28 shrink executions):
+    s = "aa"
+    n = 1
+    verbose = false  # other values tried fail too
+```
+
+`explain = false` omite este paso (cuesta unas 8 ejecuciones por entrada de cada fallo).
+
 Hasta `maxFailures` bugs **distintos** (tipo de excepción o ubicación diferentes) se informan por separado, cada uno reducido por su cuenta; la reducción nunca convierte un bug en otro.
 
 **Reproducir**: cada informe imprime `PROPTEST_SEED=<n>`; ejecuta el mismo binario con ella para obtener los mismos casos y el mismo contraejemplo. La semilla también se escribe en `.proptest/last-run` antes del primer caso, así que sobrevive a un crash.
@@ -288,6 +371,8 @@ forAll(x in int, s in string, example(0, ""), example(-1, "a")): ...
 - Referencia de configuración y guía de solución de problemas, comprobadas contra el código en CI
 - Política de estabilidad: una semilla se repite entre versiones patch, comprobado por un golden snapshot ([STABILITY.md](STABILITY.md))
 - `sized`, `resize`, `uniqueSeqs`, `sortedSeqs`, exploración dirigida (`target`)
+- Valores sorteados en el cuerpo (`Draws`), funciones generadas (`funcs`) y entradas que no importan marcadas en el informe (explain)
+- Cadenas a partir de expresiones regulares (`fromRegex`); fechas y horas, cadenas de red y valores JSON
 - Watchdog (opcional, `PROPTEST_HANG_TIMEOUT`): un caso que nunca termina se informa (entradas, elecciones, repetición) y se guarda, en lugar de colgar la ejecución (necesita `--threads:on`, el valor por defecto de Nim)
 
 ## Limitaciones conocidas
@@ -351,7 +436,7 @@ El tiempo es un comando (`command advance(ms in ints(0, 2000))` que mueve un rel
 - 158 pruebas, que pasan en `orc`/`arc` × hilos activados/desactivados × debug/release; ASan, UBSan y comprobación de fugas limpios.
 - El PRNG y el hash coinciden con las implementaciones de referencia en C de sus autores y con los vectores oficiales de FNV-1a (golden tests).
 - Pruebas de valor: cada bug de referencia de la [SPEC](../../SPEC.md) se reduce a su contraejemplo mínimo exacto; dos bugs independientes se informan ambos, y la reducción nunca salta de un bug a otro (comprobado en 20 semillas).
-- Puertas deterministas en CI: reducir cada bug de referencia lleva de 9 a 236 ejecuciones (línea base en `benchmarks/baseline/shrink.json`); los bugs plantados deben seguir encontrándose en tantas semillas como en la línea base (`benchmarks/baseline/find.json`); sortear elecciones y ejecutar pasos con estado nunca reserva memoria, y una prueba comprueba lo mismo para las etiquetas estáticas.
+- Puertas deterministas en CI: reducir cada bug de referencia lleva de 9 a 236 ejecuciones (líneas base en `benchmarks/baseline/shrink.json` y `shrink_features.json`); los bugs plantados deben seguir encontrándose en tantas semillas como en la línea base (`benchmarks/baseline/find.json`); sortear elecciones y ejecutar pasos con estado nunca reserva memoria, y una prueba comprueba lo mismo para las etiquetas estáticas.
 - Primer usuario externo: la prueba de modelo de [`nim-circuit-breaker`](https://github.com/kaio-souza/nim-circuit-break) ejecuta 1000 secuencias aleatorias contra su breaker.
 - Cada requisito tiene una fila en [`TRACEABILITY.md`](../../TRACEABILITY.md), comprobada por `nimble trace`. Decisiones de diseño: [`decisions/`](../../decisions/README.md).
 

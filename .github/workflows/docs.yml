@@ -32,6 +32,11 @@ jobs:
             --git.url:https://github.com/${{ github.repository }} \
             --git.commit:${{ github.sha }} \
             src/proptest.nim
+          # proptest/jsonvalues is not imported by proptest: documented on its own.
+          nim doc --index:on --outdir:htmldocs/proptest \
+            --git.url:https://github.com/${{ github.repository }} \
+            --git.commit:${{ github.sha }} \
+            src/proptest/jsonvalues.nim
           # Pages serves index.html at the root.
           cp htmldocs/proptest.html htmldocs/index.html
 

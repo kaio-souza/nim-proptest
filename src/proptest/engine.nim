@@ -36,6 +36,7 @@ type
     maxDepth*: int         ## Nesting depth of recursive data while exploring (ADR-0013).
     report*: string        ## JSON Lines file the result is appended to; empty = none (O3). `PROPTEST_REPORT`.
     hangTimeout*: int      ## A case running longer (ms) is reported and the process ends (RL10); 0 (default) = off. `PROPTEST_HANG_TIMEOUT`.
+    explain*: bool         ## After shrinking, mark the inputs whose value does not matter (S6).
     seed*: uint64          ## Run seed; 0 uses `PROPTEST_SEED` or a random one.
 
   HealthCheck* = enum
@@ -64,12 +65,14 @@ type
     message*: string
     stackTrace*: string
     inputs*: seq[tuple[name, value: string]]
+    free*: seq[bool]           ## Per input: other values of it fail the same way (S6).
     steps*: seq[string]        ## Stateful tests: the failing sequence as Nim calls.
     machine*: string           ## Stateful tests: the machine name.
     shrinkExecutions*: int
     shrinkStopped*: bool       ## Shrinking hit its time budget: best counterexample so far (S4).
     flaky*: bool
     spans: seq[Span]
+    inputSpans: seq[InputSpan]
     exampleIndex: int
 
   PropertyResult* = object
@@ -135,6 +138,7 @@ proc initSettings*(name = "";
                    maxDepth = defaultMaxDepth;
                    report = getEnv("PROPTEST_REPORT");
                    hangTimeout = envInt("PROPTEST_HANG_TIMEOUT", 0);
+                   explain = true;
                    seed = 0'u64): Settings =
   ## Defaults can be changed globally with environment variables (K2):
   ## `PROPTEST_CASES`, `PROPTEST_MAX_SHRINKS`, `PROPTEST_SEED`,
@@ -145,7 +149,7 @@ proc initSettings*(name = "";
            edgeBias: edgeBias, mineConstants: mineConstants,
            deadline: deadline, timeBudget: timeBudget,
            shrinkTimeBudget: shrinkTimeBudget, suppress: suppress, maxDepth: maxDepth,
-           report: report, hangTimeout: hangTimeout, seed: seed)
+           report: report, hangTimeout: hangTimeout, explain: explain, seed: seed)
 
 proc validate*(s: Settings) =
   ## Raises `ValueError` describing the first invalid setting (K3).
@@ -230,6 +234,7 @@ proc execute(prop: PropertyProc; src: ChoiceSource; limitNs = 0'i64;
   except Defect as e:
     # Not reachable with --panics:on (A7): the process ends instead.
     classify(src, e, result)
+  if src.recordInputs: src.finishInputs()
   if limitNs > 0 and result.outcome in {ocPass, ocDiscard}:
     # RL8: a case that returned, but too late, is a failure of its own kind.
     let took = (getMonoTime() - t0).inNanoseconds
@@ -307,7 +312,8 @@ proc toJsonLine*(r: PropertyResult; durationMs = 0.0): string =
       if j > 0: result.add ','
       result.add '{'
       result.addJson("name", name); result.add ','
-      result.addJson("value", value)
+      result.addJson("value", value); result.add ','
+      result.addJson("free", j < f.free.len and f.free[j])
       result.add '}'
     result.add "],"
     result.addJson("machine", f.machine); result.add ','
@@ -568,6 +574,7 @@ proc shrinkAll(run: var Run; res: var PropertyResult) =
                              spans: spans)
     var sh = initShrinker(failures[idx].choices, settings.maxShrinks, probe,
                           failures[idx].spans, settings.shrinkTimeBudget)
+    sh.lateOf = proc(): seq[Span] = src.lateSpans
     sh.shrink()
     failures[idx].shrinkStopped = sh.timedOut
     failures[idx].choices = sh.best
@@ -595,11 +602,46 @@ proc rerunMinimal(run: var Run; res: var PropertyResult) =
       else:
         reproduced = false
     f.inputs = src.inputs
+    f.inputSpans = src.inputSpans
     f.steps = src.steps
     f.machine = src.machine
     if reproduced: anyReal = true
     else: f.flaky = true
   res.status = if anyReal: psFailed else: psFlaky
+
+const explainTries = 8
+  ## Variations of one input that must all fail for it to be marked free.
+
+proc explainFailures(run: var Run; res: var PropertyResult) =
+  ## 4. Explain (S6): for each input of a minimal failure, draws it afresh
+  ## `explainTries` times (its simplest value, then random values at sizes
+  ## up to `maxSize`), while every other
+  ## choice is replayed. When every variation fails with the same signature
+  ## (and at least one changed the input), the input is marked free: the
+  ## values tried for it do not matter to this failure.
+  if not run.settings.explain: return
+  let src = run.src
+  for f in res.failures.mitems:
+    f.free = newSeq[bool](f.inputs.len)
+    if f.flaky or f.source == fsExample or f.machine.len > 0: continue
+    for k, sp in f.inputSpans:
+      if sp.stop <= sp.start or k >= f.free.len: continue
+      # Free only if some variation actually changed the input: an input
+      # with a single possible value says nothing.
+      var allFail = true
+      var changed = false
+      for t in 0 ..< explainTries:
+        # The first variation is the input's simplest value (all zeros: an
+        # empty string, 0); the others are random, at sizes up to maxSize.
+        src.startReplay(f.choices, run.settings.maxSize * t div (explainTries - 1))
+        src.explainInput(sp.ordinal, sp.stop, simplest = t == 0)
+        caseStarted(waExplaining, run.caseNumber)
+        let r = execute(run.prop, src, run.deadlineNs, run.settings.name)
+        if r.outcome != ocFail or r.signature != f.signature:
+          allFail = false
+          break
+        if not changed and src.choices != f.choices: changed = true
+      f.free[k] = allFail and changed
 
 proc runProperty*(prop: PropertyProc; settings: Settings; dbKey = "";
                   examples: seq[PropertyProc] = @[]): PropertyResult =
@@ -637,5 +679,6 @@ proc runProperty*(prop: PropertyProc; settings: Settings; dbKey = "";
     return
   run.shrinkAll(result)
   run.rerunMinimal(result)
+  run.explainFailures(result)
 
 {.pop.}

@@ -1,7 +1,7 @@
 ## Property patterns cookbook (docs/PATTERNS.md): one passing property per
 ## pattern. CI compiles and runs this file.
 
-import proptest, std/[unittest, algorithm, strutils, json, sequtils, tables]
+import proptest, std/[unittest, algorithm, strutils, json, sequtils]
 
 # Code under test for the examples.
 proc encode(xs: seq[int]): string = xs.mapIt($it).join(",")
